@@ -1,0 +1,424 @@
+// Cotisations libre : appli des responsables (accueil, adhérents, grille mensuelle, pointage des virements, relances, comptes, structure).
+(async function () {
+  "use strict";
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+  const eur = (n) => Number(n || 0).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
+  const dateFr = (d) => (d ? new Date(String(d).length === 10 ? d + "T12:00:00" : d).toLocaleDateString("fr-FR") : "");
+  const quand = (d) => (d ? new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "short" }) : "");
+  const nomA = (a) => [a.nom, a.prenom].filter(Boolean).join(" ");
+  const main = $("#main");
+  const C = window.COTIS;
+  let STR = await window.MARQUE;
+  let MOI = null, TAB = "accueil", PER = null, D = null, ETATS = [], FILTRE = "tous", RECH = "";
+
+  // ---------------------------------------------------------------- Outils d'affichage
+  const h = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstElementChild; };
+  const msg = (el, texte, ok) => { if (!el) return; el.innerHTML = ""; if (texte) { const d = h(`<div class="msg ${ok ? "ok" : "err"}"></div>`); d.textContent = texte; el.append(d); } };
+  function feuille(html, large) {
+    const fond = $("#sheet"), corps = $("#sheet-body");
+    corps.style.maxWidth = large ? "860px" : "640px"; corps.innerHTML = html; fond.hidden = false;
+    const fermer = () => { fond.hidden = true; corps.innerHTML = ""; };
+    fond.onclick = (e) => { if (e.target === fond) fermer(); };
+    $$("[data-fermer]", corps).forEach((b) => (b.onclick = fermer));
+    return { corps, fermer };
+  }
+  function demander(question, bouton = "Confirmer", danger = true) {
+    return new Promise((ok) => {
+      const f = feuille(`<h2 style="font-size:18px">Confirmer</h2><p>${esc(question)}</p><div class="toolbar"><button class="btn" data-fermer>Retour</button><span class="grow"></span><button class="btn ${danger ? "danger" : "primary"}" id="dm-ok">${esc(bouton)}</button></div>`);
+      $("#dm-ok", f.corps).onclick = () => { f.fermer(); ok(true); };
+      $$("[data-fermer]", f.corps).forEach((b) => b.addEventListener("click", () => ok(false)));
+    });
+  }
+  const BADGE = { ajour: "b-ok", attente: "b-manque", retard: "b-rouge", inactif: "b-gris" };
+  const badge = (x) => `<span class="badge ${BADGE[x.etat]}">${esc(x.libelle)}</span>`;
+  const engTxt = (e) => !e ? "Sans engagement" : e.frequence === "mensuel" ? (e.montant ? eur(e.montant) + " / mois" : "Mensuel") + (e.mode ? " · " + e.mode : "")
+    : e.frequence === "annuel" ? (e.montant ? eur(e.montant) + " / an" : "Annuel") + (e.mode ? " · " + e.mode : "") : "Libre" + (e.mode ? " · " + e.mode : "");
+
+  // ---------------------------------------------------------------- Connexion
+  if (!DB.live) $("#demo").hidden = false;
+  async function demarrer() {
+    const s = await DB.session();
+    if (!s) return ecranConnexion();
+    MOI = await DB.moi();
+    $("#login").hidden = true; $("#tabs").hidden = false; $("#logout").hidden = false; $("#per-bar").hidden = false;
+    $('[data-tab="structure"]').hidden = !MOI.admin;
+    PER = localStorage.getItem("cotisations_periode") || STR.periode_courante;
+    await recharger();
+    afficher(TAB);
+  }
+  async function ecranConnexion() {
+    $("#login").hidden = false;
+    const premier = await DB.besoinPremierCompte().catch(() => false);
+    $("#login-titre").textContent = premier ? "Créer le compte administrateur" : "Connexion";
+    $("#login-aide").hidden = !premier; $("#login-nom-zone").hidden = !premier;
+    $("#login-btn").textContent = premier ? "Créer le compte" : "Se connecter";
+    $("#login-form").onsubmit = async (e) => {
+      e.preventDefault(); const m = $("#login-msg"); msg(m, "");
+      try {
+        if (premier) await DB.premierCompte($("#login-tel").value, $("#login-nom").value, $("#login-pw").value);
+        await DB.signIn($("#login-tel").value, $("#login-pw").value);
+        await demarrer();
+      } catch (x) { msg(m, x.message); }
+    };
+  }
+  $("#logout").onclick = async () => { await DB.signOut(); location.reload(); };
+
+  // ---------------------------------------------------------------- Période et données
+  async function recharger() {
+    D = await DB.charger(PER);
+    ETATS = C.etats(D, PER).sort((a, b) => nomA(a.a).localeCompare(nomA(b.a), "fr"));
+    const per = [...new Set([STR.periode_courante, PER, ...D.periodes])].filter(Boolean).sort().reverse();
+    $("#per-sel").innerHTML = per.map((p) => `<option value="${esc(p)}" ${p === PER ? "selected" : ""}>${esc(p)}${p === STR.periode_courante ? " (en cours)" : ""}</option>`).join("");
+  }
+  $("#per-sel").onchange = async (e) => { PER = e.target.value; localStorage.setItem("cotisations_periode", PER); await recharger(); afficher(TAB); };
+  $("#per-autre").onclick = () => {
+    const f = feuille(`<h2 style="font-size:18px">Autre période</h2><p class="small muted">Format : <b>2027</b> (année civile) ou <b>2027-2028</b> (septembre à août).</p>
+      <input type="text" id="pa" placeholder="${esc(STR.periode_courante)}"><div id="pa-m"></div><div class="toolbar"><button class="btn" data-fermer>Annuler</button><span class="grow"></span><button class="btn primary" id="pa-ok">Afficher</button></div>`);
+    $("#pa-ok", f.corps).onclick = async () => { const v = $("#pa").value.trim(); if (!/^\d{4}(-\d{4})?$/.test(v)) return msg($("#pa-m"), "Période invalide.");
+      PER = v; localStorage.setItem("cotisations_periode", PER); f.fermer(); await recharger(); afficher(TAB); };
+  };
+
+  // ---------------------------------------------------------------- Onglets
+  $$("#tabs button").forEach((b) => (b.onclick = () => afficher(b.dataset.tab)));
+  function afficher(t) {
+    TAB = t; $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    ({ accueil: rAccueil, adherents: rAdherents, grille: rGrille, pointage: rPointage, relances: rRelances, resp: rResp, structure: rStructure })[t]();
+  }
+
+  // ---------------------------------------------------------------- Accueil
+  function rAccueil() {
+    const actifs = ETATS.filter((x) => x.etat !== "inactif"), ok = actifs.filter((x) => x.etat === "ajour"), ret = actifs.filter((x) => x.etat === "retard"), att = actifs.filter((x) => x.etat === "attente");
+    const V = D.cotisations.filter((c) => !c.annule), total = V.reduce((s, c) => s + Number(c.montant), 0);
+    const modes = new Map(); for (const c of V) modes.set(c.mode, (modes.get(c.mode) || 0) + Number(c.montant));
+    const mens = D.engagements.filter((e) => e.frequence === "mensuel" && e.montant).reduce((s, e) => s + Number(e.montant), 0);
+    const ecoul = C.moisEcoules(PER).map((x) => x.mois);
+    const parMois = C.moisDe(PER).map((m) => ({ m, v: V.filter((c) => (c.mois || new Date(c.date_paiement + "T12:00:00").getMonth() + 1) === m.mois).reduce((s, c) => s + Number(c.montant), 0) }));
+    const max = Math.max(1, ...parMois.map((x) => x.v));
+    main.innerHTML = `<div class="tuiles">
+      <button class="tuile" data-f="tous"><div class="tu-l">Adhérents actifs</div><div class="tu-v">${actifs.length}</div><div class="tu-h">${ETATS.length - actifs.length} inactif(s)</div></button>
+      <button class="tuile" data-f="ajour"><div class="tu-l">À jour</div><div class="tu-v" style="color:var(--vert)">${ok.length}</div><div class="tu-h">${actifs.length ? Math.round(ok.length / actifs.length * 100) : 0} % des actifs</div></button>
+      <button class="tuile" data-f="relancer"><div class="tu-l">À relancer</div><div class="tu-v" style="color:var(--rouge)">${ret.length + att.length}</div><div class="tu-h">${ret.length} en retard · ${att.length} en attente</div></button>
+      <div class="tuile"><div class="tu-l">Encaissé sur ${esc(PER)}</div><div class="tu-v">${eur(total)}</div><div class="tu-h">${V.length} versement(s)</div></div>
+      <div class="tuile"><div class="tu-l">Engagements mensuels</div><div class="tu-v">${eur(mens)}</div><div class="tu-h">par mois · ${D.engagements.filter((e) => e.frequence === "mensuel").length} adhérent(s)</div></div>
+      <div class="tuile"><div class="tu-l">Reste attendu</div><div class="tu-v" style="color:var(--or)">${eur(actifs.reduce((s, x) => s + x.du, 0))}</div><div class="tu-h">mois écoulés non versés + annuels incomplets</div></div></div>
+      <div class="row2"><div class="card"><h3 style="font-size:16px;margin-bottom:8px">Encaissé par mois</h3>
+        ${parMois.map((x) => `<div style="display:grid;grid-template-columns:52px 1fr 90px;gap:8px;align-items:center;font-size:14px;margin:4px 0"><span class="${ecoul.includes(x.m.mois) ? "" : "muted"}">${C.nomMois(x.m.mois)}</span>
+          <span style="height:12px;border-radius:6px;background:var(--vert);width:${Math.max(1, x.v / max * 100)}%;opacity:${x.v ? 1 : .15}"></span><span class="num" style="text-align:right">${x.v ? eur(x.v) : ""}</span></div>`).join("")}</div>
+      <div class="card"><h3 style="font-size:16px;margin-bottom:8px">Par mode de paiement</h3>
+        ${[...modes.entries()].sort((a, b) => b[1] - a[1]).map(([m, v]) => `<div class="toolbar" style="margin:6px 0"><span class="grow">${esc(m)}</span><b>${eur(v)}</b></div>`).join("") || '<p class="muted">Aucun versement.</p>'}
+        <div class="toolbar"><button class="btn primary" id="go-pointage">Pointer les virements du mois</button><button class="btn" id="go-rel">Relancer (${ret.length + att.length})</button></div></div></div>`;
+    $$("[data-f]").forEach((b) => (b.onclick = () => { FILTRE = b.dataset.f; afficher("adherents"); }));
+    $("#go-pointage").onclick = () => afficher("pointage"); $("#go-rel").onclick = () => afficher("relances");
+  }
+
+  // ---------------------------------------------------------------- Adhérents
+  function rAdherents() {
+    main.innerHTML = `<div class="toolbar"><input type="search" id="rech" placeholder="Rechercher un nom, un téléphone, une ville…" value="${esc(RECH)}" style="max-width:340px">
+      <div class="choix" id="filtres">${[["tous", "Tous"], ["ajour", "À jour"], ["relancer", "À relancer"], ["inactif", "Inactifs"]].map(([k, l]) => `<button data-f="${k}" class="${FILTRE === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <span class="grow"></span><button class="btn" id="imp">Importer (Excel)</button><button class="btn" id="exp">Exporter (Excel)</button><button class="btn primary ajout-haut" id="nouv">＋ Adhérent</button></div>
+      <div class="tbl-wrap"><table class="t pile"><thead><tr><th>N°</th><th>Nom</th><th>Téléphone</th><th>Engagement</th><th class="num">Versé ${esc(PER)}</th><th>Dernier versement</th><th>État</th><th>Relance</th></tr></thead><tbody id="lst"></tbody></table></div>
+      <p class="small muted" id="nb"></p>`;
+    const dessiner = () => {
+      const q = RECH.toLowerCase();
+      const l = ETATS.filter((x) => (FILTRE === "tous" ? x.etat !== "inactif" : FILTRE === "relancer" ? ["retard", "attente"].includes(x.etat) : x.etat === FILTRE)
+        && (!q || `${nomA(x.a)} ${x.a.tel} ${x.a.ville} ${x.a.email}`.toLowerCase().includes(q)));
+      $("#lst").innerHTML = l.map((x) => { const d = x.verses.slice().sort((a, b) => b.date_paiement.localeCompare(a.date_paiement))[0];
+        return `<tr class="clic" data-id="${x.a.id}"><td data-label="N°">${x.a.numero}</td><td data-label="Nom"><b>${esc(x.a.nom)}</b> ${esc(x.a.prenom)}</td><td data-label="Téléphone">${esc(x.a.tel)}</td>
+          <td data-label="Engagement" class="small">${esc(engTxt(x.e))}</td><td data-label="Versé" class="num">${x.total ? eur(x.total) : "—"}</td>
+          <td data-label="Dernier" class="small">${d ? `${dateFr(d.date_paiement)} · ${esc(d.mode)}${d.recu_par ? " · " + esc(d.recu_par) : ""}` : "—"}</td><td data-label="État">${badge(x)}</td>
+          <td data-label="Relance" class="small muted">${x.relance ? "le " + quand(x.relance.le) : ""}</td></tr>`; }).join("") || `<tr><td colspan="8" class="empty">Aucun adhérent.</td></tr>`;
+      $("#nb").textContent = `${l.length} adhérent(s) affiché(s). Aucun montant n'est imposé : l'engagement sert seulement à repérer les mois manquants.`;
+      $$("#lst tr[data-id]").forEach((tr) => (tr.onclick = () => fiche(tr.dataset.id)));
+    };
+    $("#rech").oninput = (e) => { RECH = e.target.value; dessiner(); };
+    $$("#filtres button").forEach((b) => (b.onclick = () => { FILTRE = b.dataset.f; $$("#filtres button").forEach((x) => x.classList.toggle("on", x === b)); dessiner(); }));
+    $("#nouv").onclick = () => formAdherent(null); $("#exp").onclick = exporter; $("#imp").onclick = importer;
+    dessiner();
+  }
+
+  function formAdherent(a) {
+    const x = ETATS.find((y) => y.a.id === a?.id), e = x?.e;
+    const f = feuille(`<h2 style="font-size:18px">${a ? "Modifier " + esc(nomA(a)) : "Nouvel adhérent"}</h2>
+      <div class="row2"><div><label class="f">Nom *</label><input type="text" id="fa-nom" value="${esc(a?.nom)}" maxlength="80"></div><div><label class="f">Prénom</label><input type="text" id="fa-prenom" value="${esc(a?.prenom)}" maxlength="80"></div>
+      <div><label class="f">Téléphone</label><input type="tel" id="fa-tel" value="${esc(a?.tel)}" placeholder="06 …"></div><div><label class="f">E-mail</label><input type="email" id="fa-email" value="${esc(a?.email)}"></div></div>
+      <label class="f">Adresse</label><input type="text" id="fa-adresse" value="${esc(a?.adresse)}" maxlength="200">
+      <div class="row2"><div><label class="f">Code postal</label><input type="text" id="fa-cp" value="${esc(a?.code_postal)}" maxlength="10"></div><div><label class="f">Ville</label><input type="text" id="fa-ville" value="${esc(a?.ville)}" maxlength="80"></div>
+      <div><label class="f">Date d'adhésion</label><input type="date" id="fa-date" value="${esc(a?.date_adhesion || DB.auj())}"></div><div><label class="f">Statut</label><select id="fa-actif"><option value="1">Actif</option><option value="0" ${a && !a.actif ? "selected" : ""}>Inactif (ne plus relancer)</option></select></div></div>
+      <h3 style="font-size:15px;margin-top:16px">Engagement ${esc(PER)} <span class="small muted">(facultatif)</span></h3>
+      <div class="row2"><div><label class="f">Rythme</label><select id="fa-freq"><option value="libre">Libre (quand il veut)</option><option value="mensuel" ${e?.frequence === "mensuel" ? "selected" : ""}>Mensuel</option><option value="annuel" ${e?.frequence === "annuel" ? "selected" : ""}>Annuel</option></select></div>
+      <div><label class="f">Montant (€, par mois si mensuel)</label><input type="number" id="fa-mt" min="0" step="0.01" value="${esc(e?.montant ?? "")}" placeholder="${esc(STR.montant_indicatif ?? "")}"></div>
+      <div><label class="f">Mode habituel</label><select id="fa-mode"><option value="">—</option>${STR.modes.map((m) => `<option ${e?.mode === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div></div>
+      <label class="f">Note</label><textarea id="fa-note" rows="2" maxlength="1000">${esc(a?.note)}</textarea>
+      <p class="small muted">Aucune donnée sur la pratique religieuse n'est demandée.</p><div id="fa-m"></div>
+      <div class="fiche-pied">${a && MOI.admin ? '<button class="btn danger" id="fa-suppr">Supprimer</button>' : ""}<span class="grow"></span><button class="btn" data-fermer>Annuler</button><button class="btn primary" id="fa-ok">Enregistrer</button></div>`);
+    $("#fa-ok", f.corps).onclick = async () => {
+      try {
+        const n = await DB.enregistrerAdherent({ nom: $("#fa-nom").value.toUpperCase(), prenom: $("#fa-prenom").value, tel: $("#fa-tel").value, email: $("#fa-email").value, adresse: $("#fa-adresse").value,
+          code_postal: $("#fa-cp").value, ville: $("#fa-ville").value, date_adhesion: $("#fa-date").value || DB.auj(), actif: $("#fa-actif").value === "1", note: $("#fa-note").value }, a?.id);
+        const fr = $("#fa-freq").value, mt = $("#fa-mt").value, mo = $("#fa-mode").value;
+        if (e || fr !== "libre" || mt || mo) await DB.engagement(n.id, PER, { frequence: fr, montant: mt || null, mode: mo });
+        f.fermer(); await recharger(); afficher(TAB); fiche(n.id);
+      } catch (x) { msg($("#fa-m"), x.message); }
+    };
+    const s = $("#fa-suppr", f.corps); if (s) s.onclick = async () => { if (await demander(`Supprimer définitivement ${nomA(a)} ? Impossible s'il a des versements (mettez-le plutôt « inactif »).`, "Supprimer")) { try { await DB.supprimerAdherent(a.id); await recharger(); afficher(TAB); } catch (x) { alerte(x.message); } } };
+  }
+  const alerte = (t) => feuille(`<div class="msg err">${esc(t)}</div><div class="toolbar"><span class="grow"></span><button class="btn" data-fermer>Fermer</button></div>`);
+
+  async function fiche(id) {
+    const x = ETATS.find((y) => y.a.id === id); if (!x) return; const a = x.a;
+    const H = await DB.historique(id);
+    const moisP = C.moisDe(PER), ecoul = C.moisEcoules(PER).map((m) => m.mois);
+    const f = feuille(`<div class="toolbar" style="margin-top:0"><div class="grow"><h2 style="font-size:20px">${esc(nomA(a))}</h2><div class="small muted">N° ${a.numero} · ${esc(a.tel || "pas de téléphone")}${a.email ? " · " + esc(a.email) : ""}${a.ville ? " · " + esc(a.ville) : ""} · adhérent depuis ${dateFr(a.date_adhesion)}</div></div>${badge(x)}</div>
+      <p class="small"><b>Engagement ${esc(PER)} :</b> ${esc(engTxt(x.e))} · versé ${eur(x.total)}${x.du ? ` · <span style="color:var(--rouge)">reste attendu ${eur(x.du)}</span>` : ""}</p>
+      ${x.e?.frequence === "mensuel" ? `<div style="display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px;margin:8px 0">${moisP.map((m) => { const p = x.moisPayes.has(m.mois), d = ecoul.includes(m.mois);
+        return `<div title="${C.nomMois(m.mois)} ${m.an}" style="text-align:center;font-size:12px;padding:6px 0;border-radius:6px;background:${p ? "var(--vert)" : d ? "var(--rouge-c)" : "#f1f0ec"};color:${p ? "#fff" : d ? "var(--rouge)" : "var(--gris)"}">${C.nomMois(m.mois)}</div>`; }).join("")}</div>` : ""}
+      <div class="toolbar"><button class="btn primary" id="fi-v">＋ Versement</button><button class="btn" id="fi-r">Relancer</button><button class="btn" id="fi-m">Modifier la fiche</button></div>
+      <h3 style="font-size:15px;margin-top:10px">Versements</h3>
+      <div class="tbl-wrap"><table class="t"><thead><tr><th>Date</th><th>Période</th><th class="num">Montant</th><th>Mode</th><th>Reçu par</th><th></th></tr></thead><tbody>
+      ${H.cotisations.sort((p, q) => q.date_paiement.localeCompare(p.date_paiement)).map((c) => `<tr style="${c.annule ? "text-decoration:line-through;color:var(--gris)" : ""}" title="${c.annule ? "Annulé : " + esc(c.annule_motif) : esc(c.note)}">
+        <td>${dateFr(c.date_paiement)}</td><td>${esc(c.periode)}${c.mois ? " · " + C.nomMois(c.mois) : ""}</td><td class="num">${eur(c.montant)}</td><td>${esc(c.mode)}</td><td>${esc(c.recu_par)}</td>
+        <td style="text-align:right;white-space:nowrap">${c.annule ? '<span class="small">annulé</span>' : `<button class="btn sm" data-recu="${c.id}">Reçu</button> <button class="btn sm danger" data-ann="${c.id}">Annuler</button>`}</td></tr>`).join("") || '<tr><td colspan="6" class="muted">Aucun versement.</td></tr>'}</tbody></table></div>
+      <h3 style="font-size:15px;margin-top:14px">Relances</h3>
+      <p class="small">${H.relances.map((r) => `${quand(r.le)} : ${esc(CANAUX[r.canal] || r.canal)}${r.par_nom ? " (" + esc(r.par_nom) + ")" : ""}${r.periode !== PER ? " · " + esc(r.periode) : ""}`).join("<br>") || '<span class="muted">Aucune relance.</span>'}</p>
+      ${a.note ? `<p class="small"><b>Note :</b> ${esc(a.note)}</p>` : ""}
+      <div class="fiche-pied"><span class="grow"></span><button class="btn" data-fermer>Fermer</button></div>`, true);
+    $("#fi-v", f.corps).onclick = () => formVersement(x);
+    $("#fi-r", f.corps).onclick = () => relancer([x]);
+    $("#fi-m", f.corps).onclick = () => formAdherent(a);
+    $$("[data-recu]", f.corps).forEach((b) => (b.onclick = () => recu(a, H.cotisations.find((c) => c.id === b.dataset.recu))));
+    $$("[data-ann]", f.corps).forEach((b) => (b.onclick = () => {
+      const g = feuille(`<h2 style="font-size:18px">Annuler ce versement</h2><p class="small muted">Le versement reste visible, barré, avec le motif. Il ne compte plus dans les totaux.</p><label class="f">Motif *</label><input type="text" id="an-m" maxlength="300" placeholder="ex. saisi en double">
+        <div id="an-e"></div><div class="toolbar"><button class="btn" data-fermer>Retour</button><span class="grow"></span><button class="btn danger" id="an-ok">Annuler le versement</button></div>`);
+      $("#an-ok", g.corps).onclick = async () => { try { await DB.annuler(b.dataset.ann, $("#an-m").value); g.fermer(); await recharger(); afficher(TAB); fiche(id); } catch (e) { msg($("#an-e"), e.message); } };
+    }));
+  }
+
+  function formVersement(x) {
+    const e = x.e, ecoul = C.moisEcoules(PER).map((m) => m.mois), libre = C.moisDe(PER).filter((m) => !x.moisPayes.has(m.mois));
+    const premier = (e?.frequence === "mensuel" ? libre.find((m) => ecoul.includes(m.mois)) || libre[0] : null);
+    const f = feuille(`<h2 style="font-size:18px">Versement de ${esc(nomA(x.a))}</h2>
+      <div class="row2"><div><label class="f">Montant (€) *</label><input type="number" id="v-mt" min="0.01" step="0.01" value="${esc(e?.montant ?? "")}"></div>
+      <div><label class="f">Date</label><input type="date" id="v-d" value="${DB.auj()}" max="${DB.auj()}"></div>
+      <div><label class="f">Mode *</label><select id="v-mode">${STR.modes.map((m) => `<option ${e?.mode === m ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></div>
+      <div><label class="f">Reçu par</label><input type="text" id="v-par" maxlength="80" value="${esc(localStorage.getItem("cotisations_recu_par") || MOI.nom)}"></div>
+      <div><label class="f">Mois couvert</label><select id="v-mois"><option value="">— (cotisation non mensuelle)</option>${C.moisDe(PER).map((m) => `<option value="${m.mois}" ${premier && premier.mois === m.mois ? "selected" : ""}>${C.nomMois(m.mois)} ${m.an}${x.moisPayes.has(m.mois) ? " (déjà versé)" : ""}</option>`).join("")}</select></div>
+      <div><label class="f">Plusieurs mois d'un coup ?</label><select id="v-nb">${[1, 2, 3, 4, 6, 12].map((n) => `<option value="${n}">${n === 1 ? "Non" : n + " mois consécutifs"}</option>`).join("")}</select></div></div>
+      <label class="f">Note</label><input type="text" id="v-note" maxlength="300" placeholder="ex. n° de chèque">
+      <div id="v-m"></div><div class="fiche-pied"><span class="grow"></span><button class="btn" data-fermer>Annuler</button><button class="btn primary" id="v-ok">Enregistrer</button></div>`);
+    $("#v-ok", f.corps).onclick = async () => {
+      try {
+        const nb = +$("#v-nb").value, m0 = $("#v-mois").value, ordre = C.moisDe(PER).map((m) => m.mois), i0 = ordre.indexOf(+m0);
+        if (nb > 1 && !m0) throw new Error("Choisissez le premier mois couvert.");
+        const mois = nb > 1 ? ordre.slice(i0, i0 + nb) : [m0 || null];
+        if (nb > 1 && mois.length < nb) throw new Error("Pas assez de mois restants dans la période.");
+        const mt = Number(String($("#v-mt").value).replace(",", "."));
+        localStorage.setItem("cotisations_recu_par", $("#v-par").value);
+        for (const m of mois) await DB.versement({ adherent_id: x.a.id, periode: PER, mois: m, montant: mt, mode: $("#v-mode").value, date_paiement: $("#v-d").value, recu_par: $("#v-par").value, note: $("#v-note").value });
+        f.fermer(); await recharger(); afficher(TAB); fiche(x.a.id);
+      } catch (z) { msg($("#v-m"), z.message); }
+    };
+  }
+
+  // Reçu simple (non fiscal), à imprimer ou enregistrer en PDF
+  function recu(a, c) {
+    const z = $("#print-zone");
+    z.innerHTML = `<div class="recu"><div class="recu-h"><b>${esc(STR.nom)}</b>${STR.ville ? "<br>" + esc(STR.ville) : ""}${STR.contact ? "<br>" + esc(STR.contact) : ""}</div>
+      <h2>Reçu de cotisation n° ${c.recu_numero}</h2>
+      <p>Reçu de <b>${esc(nomA(a))}</b>${a.adresse ? ", " + esc(a.adresse) + " " + esc(a.code_postal) + " " + esc(a.ville) : ""}</p>
+      <p>la somme de <b>${eur(c.montant)}</b> au titre de la cotisation <b>${esc(c.periode)}</b>${c.mois ? " (" + C.nomMois(c.mois) + ")" : ""}, réglée le ${dateFr(c.date_paiement)} par ${esc(c.mode).toLowerCase()}.</p>
+      <p>Reçu par : ${esc(c.recu_par || "—")}</p><p style="margin-top:28px">Fait le ${dateFr(DB.auj())}${STR.signature ? "<br>" + esc(STR.signature) : ""}</p>
+      <p class="recu-n">Reçu simple : il ne vaut pas reçu fiscal (Cerfa).</p></div>`;
+    document.body.classList.add("printing"); window.print(); setTimeout(() => document.body.classList.remove("printing"), 500);
+  }
+
+  // ---------------------------------------------------------------- Grille mensuelle
+  function rGrille() {
+    const mp = C.moisDe(PER), ecoul = C.moisEcoules(PER).map((m) => m.mois);
+    const l = ETATS.filter((x) => x.etat !== "inactif");
+    const somme = (m) => D.cotisations.filter((c) => !c.annule && c.mois === m).reduce((s, c) => s + Number(c.montant), 0);
+    main.innerHTML = `<div class="toolbar"><p class="small muted grow" style="margin:0">Une ligne par adhérent, une colonne par mois (versements avec « mois couvert »). Vert = versé, rouge = mois écoulé non versé (engagement mensuel). Cliquez un nom pour la fiche.</p><button class="btn" id="g-exp">Exporter la grille (Excel)</button></div>
+      <div class="tbl-wrap" style="max-height:70vh;overflow:auto"><table class="t grille"><thead><tr><th>Nom</th><th>Engagement</th>${mp.map((m) => `<th class="num">${C.nomMois(m.mois)}</th>`).join("")}<th class="num">Hors mois</th><th class="num">Total</th></tr></thead><tbody>
+      ${l.map((x) => { const men = x.e?.frequence === "mensuel" && x.e.montant;
+        return `<tr><td><a href="#" data-id="${x.a.id}">${esc(nomA(x.a))}</a></td><td class="small">${esc(engTxt(x.e))}</td>${mp.map((m) => { const v = x.verses.filter((c) => c.mois === m.mois).reduce((s, c) => s + Number(c.montant), 0);
+          return `<td class="num g ${v ? "g-ok" : men && ecoul.includes(m.mois) ? "g-ko" : ""}">${v ? Math.round(v) : ""}</td>`; }).join("")}
+          <td class="num">${(() => { const v = x.verses.filter((c) => !c.mois).reduce((s, c) => s + Number(c.montant), 0); return v ? Math.round(v) : ""; })()}</td><td class="num"><b>${x.total ? eur(x.total) : ""}</b></td></tr>`; }).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total</td>${mp.map((m) => `<td class="num">${Math.round(somme(m.mois)) || ""}</td>`).join("")}<td class="num">${Math.round(D.cotisations.filter((c) => !c.annule && !c.mois).reduce((s, c) => s + Number(c.montant), 0)) || ""}</td><td class="num">${eur(D.cotisations.filter((c) => !c.annule).reduce((s, c) => s + Number(c.montant), 0))}</td></tr></tfoot></table></div>`;
+    $$("a[data-id]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); fiche(a.dataset.id); }));
+    $("#g-exp").onclick = () => {
+      const lignes = l.map((x) => ({ Nom: x.a.nom, "Prénom": x.a.prenom, Engagement: engTxt(x.e), ...Object.fromEntries(mp.map((m) => [C.nomMois(m.mois) + " " + m.an, x.verses.filter((c) => c.mois === m.mois).reduce((s, c) => s + Number(c.montant), 0) || ""])), Total: x.total }));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), "Grille " + PER); XLSX.writeFile(wb, `Cotisations_grille_${PER}.xlsx`);
+    };
+  }
+
+  // ---------------------------------------------------------------- Pointage mensuel des virements
+  function rPointage() {
+    const ecoul = C.moisEcoules(PER), mp = C.moisDe(PER);
+    const def = (ecoul[ecoul.length - 1] || mp[0]).mois;
+    main.innerHTML = `<div class="card"><h2 style="font-size:18px">Pointer les virements du mois</h2>
+      <p class="small muted">Avec le relevé de banque sous les yeux : tout est coché, décochez ceux qui ne sont pas arrivés, puis enregistrez. Chaque versement reprend le montant et le mode de l'engagement mensuel. Les mois déjà versés ne sont pas doublés.</p>
+      <div class="toolbar"><label>Mois <select id="p-mois" style="width:auto">${mp.map((m) => `<option value="${m.mois}" ${m.mois === def ? "selected" : ""}>${C.nomMois(m.mois)} ${m.an}</option>`).join("")}</select></label>
+      <label>Mode <select id="p-mode" style="width:auto"><option value="">Tous les modes</option>${[...new Set(D.engagements.filter((e) => e.frequence === "mensuel").map((e) => e.mode).filter(Boolean))].map((m) => `<option ${/virement/i.test(m) ? "selected" : ""}>${esc(m)}</option>`).join("")}</select></label>
+      <label>Date <input type="date" id="p-date" value="${DB.auj()}" max="${DB.auj()}" style="width:auto"></label></div><div id="p-liste"></div></div>`;
+    const dessiner = () => {
+      const m = +$("#p-mois").value, mode = $("#p-mode").value;
+      const l = ETATS.filter((x) => x.etat !== "inactif" && x.e?.frequence === "mensuel" && x.e.montant && (!mode || x.e.mode === mode));
+      const faits = l.filter((x) => x.moisPayes.has(m)), aFaire = l.filter((x) => !x.moisPayes.has(m));
+      $("#p-liste").innerHTML = `<div class="toolbar"><label class="check" style="margin:0"><input type="checkbox" id="p-tout" checked> Tout cocher</label><span class="grow"></span><span class="small muted">${aFaire.length} à pointer · ${faits.length} déjà enregistré(s)</span></div>
+        <div class="tbl-wrap"><table class="t"><tbody>${aFaire.map((x) => `<tr><td style="width:40px"><input type="checkbox" class="p-c" value="${x.a.id}" checked style="width:20px;height:20px"></td><td><b>${esc(nomA(x.a))}</b></td><td class="small muted">${esc(x.e.mode)}</td><td class="num">${eur(x.e.montant)}</td></tr>`).join("")}
+        ${faits.map((x) => `<tr style="opacity:.55"><td>✓</td><td>${esc(nomA(x.a))}</td><td class="small muted">déjà enregistré</td><td class="num">${eur(x.verses.filter((c) => c.mois === m).reduce((s, c) => s + Number(c.montant), 0))}</td></tr>`).join("")}
+        ${l.length ? "" : '<tr><td class="muted">Aucun engagement mensuel pour ce mode. Renseignez l\'engagement sur la fiche des adhérents (ex. 35 € / mois, virement permanent).</td></tr>'}</tbody></table></div>
+        <div id="p-m"></div><div class="toolbar"><span class="grow"></span><button class="btn primary" id="p-ok" ${aFaire.length ? "" : "disabled"}>Enregistrer les virements cochés</button></div>`;
+      $("#p-tout").onchange = (e) => $$(".p-c").forEach((c) => (c.checked = e.target.checked));
+      $("#p-ok").onclick = async () => {
+        const ids = $$(".p-c").filter((c) => c.checked).map((c) => c.value); if (!ids.length) return msg($("#p-m"), "Rien de coché.");
+        $("#p-ok").disabled = true;
+        try { const n = await DB.pointer(PER, m, $("#p-date").value, ids, "Banque (pointage)"); await recharger(); dessiner(); msg($("#p-m"), `${n} versement(s) enregistré(s) pour ${C.nomMois(m)}.`, true); }
+        catch (e) { $("#p-ok").disabled = false; msg($("#p-m"), e.message); }
+      };
+    };
+    $("#p-mois").onchange = dessiner; $("#p-mode").onchange = dessiner; dessiner();
+  }
+
+  // ---------------------------------------------------------------- Relances (une par une, depuis ce téléphone ou cet ordinateur)
+  const CANAUX = { whatsapp: "WhatsApp", sms: "SMS", email: "E-mail", appel: "Appel", courrier: "Courrier", en_personne: "En personne" };
+  function texteRelance(x) {
+    const lien = STR.lien_paiement ? `Pour régler en ligne : ${STR.lien_paiement} . ` : "";
+    const ret = x.manquants.length ? `${x.manquants.length} mois (${x.manquants.map(C.nomMois).join(", ")})` : "";
+    return STR.modele_relance.replace(/\{(\w+)\}/g, (m, k) => ({ prenom: x.a.prenom || x.a.nom, nom: x.a.nom, periode: PER, structure: STR.nom, lien, retard: ret, reste: x.du ? eur(x.du).replace(/ | /g, " ") : "", iban: STR.iban, signature: STR.signature })[k] ?? m).replace(/\s+/g, " ").trim();
+  }
+  function lienCanal(canal, x, t) {
+    const tel = x.a.tel.replace(/^0/, "33").replace(/^\+/, "");
+    if (canal === "whatsapp") return x.a.tel ? `https://wa.me/${tel}?text=${encodeURIComponent(t)}` : null;
+    if (canal === "sms") return x.a.tel ? `sms:${x.a.tel}${/iPhone|iPad|Mac/.test(navigator.userAgent) ? "&" : "?"}body=${encodeURIComponent(t)}` : null;
+    if (canal === "email") return x.a.email ? `mailto:${x.a.email}?subject=${encodeURIComponent(STR.nom + " — cotisation " + PER)}&body=${encodeURIComponent(t)}` : null;
+    return null;
+  }
+  function relancer(liste) {
+    let canal = localStorage.getItem("cotisations_canal") || "whatsapp", faits = new Set();
+    const f = feuille(`<h2 style="font-size:18px">Relancer ${liste.length > 1 ? liste.length + " adhérents" : esc(nomA(liste[0].a))}</h2>
+      <div class="choix" id="r-canal">${Object.entries(CANAUX).map(([k, l]) => `<button data-c="${k}" class="${k === canal ? "on" : ""}">${l}</button>`).join("")}</div>
+      <p class="small muted" style="margin-top:8px">Le message s'ouvre dans WhatsApp, les SMS ou la messagerie de cet appareil : rien n'est envoyé sans vous. La relance est notée quand vous cliquez « Ouvrir ». Pour un appel ou un courrier, cliquez « Noter ».</p>
+      <div id="r-l" style="max-height:52vh;overflow:auto"></div>
+      <div class="fiche-pied"><span class="small muted" id="r-n"></span><span class="grow"></span><button class="btn primary" id="r-suiv">Relance suivante</button><button class="btn" data-fermer>Terminer</button></div>`, true);
+    const dess = () => {
+      $("#r-l").innerHTML = liste.map((x, i) => { const t = texteRelance(x), href = lienCanal(canal, x, t), lien = ["whatsapp", "sms", "email"].includes(canal);
+        return `<div class="card" style="margin-top:8px;${faits.has(i) ? "background:var(--vert-c)" : ""}"><div class="toolbar" style="margin:0"><b class="grow">${esc(nomA(x.a))} ${badge(x)}</b>
+          <span class="small muted">${esc(x.a.tel)}${x.relance ? " · relancé le " + quand(x.relance.le) : ""}</span>
+          ${lien ? (href ? `<a class="btn sm primary" href="${esc(href)}" target="_blank" rel="noopener" data-i="${i}">${faits.has(i) ? "Rouvrir" : "Ouvrir"}</a>` : `<span class="badge b-gris">pas de ${canal === "email" ? "e-mail" : "téléphone"}</span>`)
+            : `<button class="btn sm primary" data-i="${i}">${faits.has(i) ? "Noté ✓" : "Noter"}</button>`}</div>
+          <p class="small" style="margin:6px 0 0;white-space:pre-wrap">${esc(t)}</p></div>`; }).join("");
+      $("#r-n").textContent = `${faits.size} / ${liste.length} faite(s)`;
+      $$("[data-i]", $("#r-l")).forEach((b) => b.addEventListener("click", () => noter(+b.dataset.i)));
+    };
+    async function noter(i) {
+      if (faits.has(i)) return;
+      faits.add(i); dess();
+      try { await DB.relance(liste[i].a.id, PER, canal, MOI.nom); } catch (e) { faits.delete(i); dess(); alerte(e.message); }
+    }
+    $$("#r-canal button", f.corps).forEach((b) => (b.onclick = () => { canal = b.dataset.c; localStorage.setItem("cotisations_canal", canal); $$("#r-canal button").forEach((x) => x.classList.toggle("on", x === b)); dess(); }));
+    $("#r-suiv", f.corps).onclick = () => { const i = liste.findIndex((x, k) => !faits.has(k) && (!["whatsapp", "sms", "email"].includes(canal) || lienCanal(canal, x, ""))); if (i < 0) return;
+      const t = texteRelance(liste[i]), href = lienCanal(canal, liste[i], t); if (href) window.open(href, "_blank", "noopener"); noter(i); };
+    $$("[data-fermer]", f.corps).forEach((b) => b.addEventListener("click", async () => { if (faits.size) { await recharger(); afficher(TAB); } }));
+    dess();
+  }
+  function rRelances() {
+    const l = ETATS.filter((x) => ["retard", "attente"].includes(x.etat)).sort((a, b) => b.du - a.du || b.manquants.length - a.manquants.length);
+    const recentes = D.relances.slice(0, 30);
+    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">À relancer (${l.length})</h2><p class="small muted" style="margin:0">Engagement mensuel : mois écoulés sans versement · annuel : montant non atteint · libre : rien versé sur ${esc(PER)}.</p></div>
+      <button class="btn primary" id="rl-go" ${l.length ? "" : "disabled"}>Relancer les ${l.length} un par un</button><button class="btn" id="rl-mod">Modèle du message</button></div>
+      <div class="tbl-wrap"><table class="t pile"><thead><tr><th>Nom</th><th>Téléphone</th><th>Situation</th><th class="num">Reste attendu</th><th>Dernière relance</th></tr></thead><tbody>
+      ${l.map((x) => `<tr class="clic" data-id="${x.a.id}"><td data-label="Nom"><b>${esc(nomA(x.a))}</b></td><td data-label="Téléphone">${esc(x.a.tel)}</td><td data-label="Situation">${badge(x)} <span class="small muted">${x.manquants.map(C.nomMois).join(", ")}</span></td>
+        <td data-label="Reste" class="num">${x.du ? eur(x.du) : ""}</td><td data-label="Relance" class="small muted">${x.relance ? quand(x.relance.le) + " · " + esc(CANAUX[x.relance.canal]) : "jamais"}</td></tr>`).join("") || '<tr><td colspan="5" class="empty">Tout le monde est à jour.</td></tr>'}</tbody></table></div>
+      <h3 style="font-size:16px;margin-top:18px">Dernières relances</h3>
+      <p class="small">${recentes.map((r) => { const a = D.adherents.find((y) => y.id === r.adherent_id); return `${quand(r.le)} · ${esc(a ? nomA(a) : "?")} · ${esc(CANAUX[r.canal])}${r.par_nom ? " · par " + esc(r.par_nom) : ""}`; }).join("<br>") || '<span class="muted">Aucune.</span>'}</p>`;
+    $$("tr[data-id]").forEach((tr) => (tr.onclick = () => fiche(tr.dataset.id)));
+    $("#rl-go").onclick = () => relancer(l);
+    $("#rl-mod").onclick = () => MOI.admin ? afficher("structure") : alerte("Le modèle est réglé par l'administrateur (onglet Structure).");
+  }
+
+  // ---------------------------------------------------------------- Import / export Excel
+  function exporter() {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ETATS.map((x) => ({ "N°": x.a.numero, Nom: x.a.nom, "Prénom": x.a.prenom, "Téléphone": x.a.tel, "E-mail": x.a.email, Adresse: x.a.adresse, "Code postal": x.a.code_postal, Ville: x.a.ville,
+      "Adhésion": x.a.date_adhesion, Actif: x.a.actif ? "oui" : "non", Rythme: x.e?.frequence || "", "Montant engagement": x.e?.montant ?? "", "Mode habituel": x.e?.mode || "", ["Versé " + PER]: x.total, "État": x.libelle, "Reste attendu": x.du || "" }))), "Adhérents");
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(D.cotisations.map((c) => { const a = D.adherents.find((y) => y.id === c.adherent_id) || {};
+      return { "N° reçu": c.recu_numero, Date: c.date_paiement, Nom: a.nom, "Prénom": a.prenom, "Période": c.periode, Mois: c.mois ? C.nomMois(c.mois) : "", Montant: Number(c.montant), Mode: c.mode, "Reçu par": c.recu_par, Note: c.note, "Annulé": c.annule ? "oui : " + c.annule_motif : "" }; })), "Versements " + PER);
+    XLSX.writeFile(wb, `Cotisations_${PER}_${DB.auj()}.xlsx`);
+  }
+  function importer() {
+    const f = feuille(`<h2 style="font-size:18px">Importer des adhérents (Excel)</h2>
+      <p class="small">Première ligne = titres de colonnes. Reconnues : <b>Nom</b> (obligatoire), Prénom, Téléphone, E-mail, Adresse, Code postal, Ville, <b>Montant mensuel</b> (crée un engagement mensuel ${esc(PER)}), Montant annuel, Mode.
+      Une colonne « Nom » contenant « NOM Prénom » est acceptée telle quelle.</p>
+      <input type="file" id="im-f" accept=".xlsx,.xls,.csv"><div id="im-m"></div>
+      <div class="toolbar"><button class="btn" data-fermer>Fermer</button><span class="grow"></span><button class="btn primary" id="im-ok" disabled>Importer</button></div>`);
+    let lignes = [];
+    const norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z]/g, "");
+    $("#im-f", f.corps).onchange = async (e) => {
+      const wb = XLSX.read(await e.target.files[0].arrayBuffer());
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+      const k = (r, ...n) => { for (const [c, v] of Object.entries(r)) if (n.includes(norm(c))) return String(v).trim(); return ""; };
+      lignes = rows.map((r) => { const mm = k(r, "montantmensuel", "mensuel", "parmois"), ma = k(r, "montantannuel", "annuel"), mode = k(r, "mode", "modehabituel", "modedepaiement");
+        return { adherent: { nom: k(r, "nom", "noms").toUpperCase(), prenom: k(r, "prenom"), tel: k(r, "telephone", "tel", "portable"), email: k(r, "email", "mail", "courriel"), adresse: k(r, "adresse"), code_postal: k(r, "codepostal", "cp"), ville: k(r, "ville") },
+          engagement: mm ? { frequence: "mensuel", montant: mm.replace(",", "."), mode } : ma ? { frequence: "annuel", montant: ma.replace(",", "."), mode } : mode ? { frequence: "libre", montant: null, mode } : null }; }).filter((l) => l.adherent.nom);
+      msg($("#im-m"), `${lignes.length} ligne(s) lue(s), dont ${lignes.filter((l) => l.engagement).length} avec engagement. Les doublons ne sont pas détectés : vérifiez avant d'importer.`, true);
+      $("#im-ok").disabled = !lignes.length;
+    };
+    $("#im-ok", f.corps).onclick = async () => {
+      $("#im-ok").disabled = true; msg($("#im-m"), "Import en cours…", true);
+      const r = await DB.importer(lignes, PER); await recharger();
+      msg($("#im-m"), `${r.crees} adhérent(s) importé(s).${r.erreurs.length ? " Erreurs : " + r.erreurs.slice(0, 8).map((e) => "ligne " + e.ligne + " : " + e.message).join(" ; ") : ""}`, !r.erreurs.length);
+    };
+  }
+
+  // ---------------------------------------------------------------- Responsables
+  async function rResp() {
+    const l = await DB.responsables();
+    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">Responsables</h2><p class="small muted" style="margin:0">Chaque responsable se connecte avec son numéro et son mot de passe ; les versements et relances portent son nom.</p></div>${MOI.admin ? '<button class="btn primary" id="re-n">＋ Responsable</button>' : ""}</div>
+      <div class="tbl-wrap"><table class="t"><tbody>${l.map((r) => `<tr><td><b>${esc(r.nom)}</b> ${r.admin ? '<span class="badge b-ok">admin</span>' : ""}</td><td>${esc(r.tel)}</td><td class="small muted">${r.derniere_connexion ? "connecté le " + quand(r.derniere_connexion) : ""}</td>
+        <td style="text-align:right">${MOI.admin || r.id === MOI.id ? `<button class="btn sm" data-mdp="${r.id}">Mot de passe</button>` : ""} ${MOI.admin && r.id !== MOI.id ? `<button class="btn sm danger" data-del="${r.id}">Supprimer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
+    const n = $("#re-n"); if (n) n.onclick = () => {
+      const f = feuille(`<h2 style="font-size:18px">Nouveau responsable</h2><label class="f">Nom</label><input type="text" id="rn-nom"><label class="f">Téléphone</label><input type="tel" id="rn-tel">
+        <label class="f">Mot de passe provisoire (8 caractères min.)</label><input type="text" id="rn-mdp" autocomplete="off"><label class="check"><input type="checkbox" id="rn-adm"> Administrateur (réglages, comptes)</label>
+        <div id="rn-m"></div><div class="toolbar"><button class="btn" data-fermer>Annuler</button><span class="grow"></span><button class="btn primary" id="rn-ok">Créer</button></div>`);
+      $("#rn-ok", f.corps).onclick = async () => { try { await DB.creerResponsable($("#rn-tel").value, $("#rn-nom").value, $("#rn-mdp").value, $("#rn-adm").checked); f.fermer(); rResp(); } catch (e) { msg($("#rn-m"), e.message); } };
+    };
+    $$("[data-mdp]").forEach((b) => (b.onclick = () => {
+      const f = feuille(`<h2 style="font-size:18px">Nouveau mot de passe</h2><input type="password" id="mp" autocomplete="new-password"><div id="mp-m"></div><div class="toolbar"><button class="btn" data-fermer>Annuler</button><span class="grow"></span><button class="btn primary" id="mp-ok">Changer</button></div>`);
+      $("#mp-ok", f.corps).onclick = async () => { try { await DB.mdpResponsable(b.dataset.mdp, $("#mp").value); f.fermer(); } catch (e) { msg($("#mp-m"), e.message); } };
+    }));
+    $$("[data-del]").forEach((b) => (b.onclick = async () => { if (await demander("Supprimer ce compte ? Ses saisies restent.", "Supprimer")) { try { await DB.supprimerResponsable(b.dataset.del); rResp(); } catch (e) { alerte(e.message); } } }));
+  }
+
+  // ---------------------------------------------------------------- Structure (administrateur)
+  function rStructure() {
+    const s = STR;
+    main.innerHTML = `<div class="card"><h2 style="font-size:18px">Votre structure</h2>
+      <div class="row2"><div><label class="f">Nom</label><input type="text" id="s-nom" value="${esc(s.nom)}" maxlength="80"></div><div><label class="f">Ville</label><input type="text" id="s-ville" value="${esc(s.ville)}" maxlength="80"></div>
+      <div><label class="f">Contact (affiché sur les reçus)</label><input type="text" id="s-contact" value="${esc(s.contact)}" maxlength="160"></div><div><label class="f">Couleur</label><input type="color" id="s-coul" value="${esc(s.couleur)}" style="height:42px"></div></div>
+      <h3 style="font-size:16px;margin-top:16px">Cotisations</h3>
+      <div class="row2"><div><label class="f">Rythme de l'année</label><select id="s-type"><option value="annee_civile">Année civile (janvier → décembre)</option><option value="annee_scolaire" ${s.type_periode === "annee_scolaire" ? "selected" : ""}>Année scolaire (septembre → août)</option></select></div>
+      <div><label class="f">Période en cours</label><input type="text" id="s-per" value="${esc(s.periode_courante)}" placeholder="2026 ou 2026-2027"></div>
+      <div><label class="f">Montant indicatif (€, facultatif, jamais imposé)</label><input type="number" id="s-mt" min="0" step="0.01" value="${esc(s.montant_indicatif ?? "")}"></div>
+      <div><label class="f">Modes de paiement (séparés par des virgules)</label><input type="text" id="s-modes" value="${esc(s.modes.join(", "))}"></div>
+      <div><label class="f">Lien de paiement en ligne (HelloAsso…)</label><input type="text" id="s-lien" value="${esc(s.lien_paiement)}" placeholder="https://www.helloasso.com/associations/…"></div>
+      <div><label class="f">IBAN (pour les virements)</label><input type="text" id="s-iban" value="${esc(s.iban)}"></div></div>
+      <label class="f">Message de relance</label><textarea id="s-mod" rows="4" maxlength="1000">${esc(s.modele_relance)}</textarea>
+      <p class="small muted">Variables : {prenom} {nom} {periode} {structure} {lien} (phrase avec le lien de paiement s'il est réglé) {retard} (mois manquants) {reste} {iban} {signature}</p>
+      <label class="f">Signature (reçus et messages)</label><input type="text" id="s-sig" value="${esc(s.signature)}" maxlength="120" placeholder="ex. Le trésorier">
+      <div id="s-m"></div><div class="toolbar"><span class="grow"></span><button class="btn primary" id="s-ok">Enregistrer</button></div></div>
+      ${DB.live ? "" : '<div class="toolbar"><button class="btn danger" id="s-reset">Réinitialiser la démo</button></div>'}`;
+    $("#s-ok").onclick = async () => {
+      try {
+        await DB.modifierStructure({ nom: $("#s-nom").value, ville: $("#s-ville").value, contact: $("#s-contact").value, couleur: $("#s-coul").value, type_periode: $("#s-type").value,
+          periode_courante: $("#s-per").value.trim(), montant_indicatif: $("#s-mt").value, modes: $("#s-modes").value.split(",").map((x) => x.trim()).filter(Boolean),
+          lien_paiement: $("#s-lien").value.trim(), iban: $("#s-iban").value, modele_relance: $("#s-mod").value, signature: $("#s-sig").value });
+        STR = await DB.structure(); window.MARQUE_APPLIQUER(STR); msg($("#s-m"), "Enregistré.", true);
+      } catch (e) { msg($("#s-m"), e.message); }
+    };
+    const r = $("#s-reset"); if (r) r.onclick = () => { DB.resetDemo(); location.reload(); };
+  }
+
+  try { await demarrer(); } catch (e) { main.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+})();
