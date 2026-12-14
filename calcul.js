@@ -19,6 +19,7 @@
   // Renvoie, pour chaque adhérent : {a, e, verses (non annulés), total, moisPayes:Set, manquants:[mois], etat, libelle, relance (dernière), du}
   function etats(d, periode, jour = new Date()) {
     const ecoules = moisEcoules(periode, jour).map((x) => x.mois);
+    const mp = moisDe(periode), der = mp[mp.length - 1], fin = der ? `${der.an}-${String(der.mois).padStart(2, "0")}-31` : "";
     const E = new Map(d.engagements.filter((e) => e.periode === periode).map((e) => [e.adherent_id, e]));
     const V = new Map(), R = new Map();
     for (const c of d.cotisations) if (c.periode === periode && !c.annule) { if (!V.has(c.adherent_id)) V.set(c.adherent_id, []); V.get(c.adherent_id).push(c); }
@@ -35,7 +36,9 @@
         du = Math.max(0, Number(e.montant) - total);
         if (!total) { etat = "retard"; libelle = "Rien versé"; } else if (du > 0.009) { etat = "attente"; libelle = "Partiel"; }
       } else if (!verses.length) { etat = "retard"; libelle = "Rien versé"; }
-      if (!a.actif) { etat = "inactif"; libelle = "Inactif"; }
+      // Inactif : sauf s'il avait un engagement sur cette période (ex. parti en 2026 : reste « rien versé » en 2025)
+      if (!a.actif && !e) { etat = "inactif"; libelle = "Inactif"; }
+      else if (!e && !verses.length && fin && a.date_adhesion > fin) { etat = "inactif"; libelle = "Pas encore adhérent"; }
       return { a, e, verses, total, moisPayes, manquants, etat, libelle, relance: R.get(a.id) || null, du };
     });
   }

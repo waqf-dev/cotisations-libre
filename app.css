@@ -220,6 +220,7 @@ table.t tr.clic:hover td { background: var(--vert-c); }
 table.grille td.g { min-width: 44px; }
 table.grille td.g-ok { background: var(--vert-c); color: var(--vert-f); font-weight: 700; }
 table.grille td.g-ko { background: var(--rouge-c); }
+.g-ver, table.grille td.g-ver { background: var(--rouge-c); color: var(--rouge); font-weight: 700; }
 table.grille thead th { position: sticky; top: 0; z-index: 1; }
 table.grille a { color: inherit; font-weight: 600; text-decoration: none; }
 .recu { max-width: 170mm; margin: 0 auto; padding: 14mm; color: #111; font-size: 12pt; line-height: 1.6; }

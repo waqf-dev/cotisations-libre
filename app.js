@@ -250,14 +250,16 @@
     const mp = C.moisDe(PER);
     const l = ETATS.filter((x) => x.etat !== "inactif" || x.verses.length);
     const cel = (x, m) => x.verses.filter((c) => c.mois === m);
-    const bulle = (vs) => vs.map((c) => `${c.mode}${c.montant ? " " + eur(c.montant) : ""} · ${dateFr(c.date_paiement)}${c.recu_par ? " · " + c.recu_par : ""}`).join("\n");
+    const bulle = (vs) => vs.map((c) => `${c.mode}${c.montant ? " " + eur(c.montant) : ""} · ${dateFr(c.date_paiement)}${c.recu_par ? " · " + c.recu_par : ""}${c.note && c.note !== "Tableau" ? " · " + c.note : ""}`).join("\n");
+    const aVerifier = (c) => /à vérifier/i.test(c.note || "");
     main.innerHTML = `<div class="toolbar"><p class="small muted grow" style="margin:0">Cliquez une case pour la remplir :
         <b>✗</b> espèces (croix), <b>VM</b> virement mensuel, <b>V</b> virement, <b>C</b> chèque. Au clavier : flèches, puis X, M, V, C ou Suppr.
+        Case <span class="g-ver" style="padding:0 4px">rouge</span> = à vérifier : rechoisissez le même code pour la confirmer.
         Enregistré aussitôt ; une case changée ou effacée reste dans l'historique de l'adhérent (versement annulé).</p>
         <button class="btn" id="t-exp">Exporter (Excel)</button></div>
       <div class="tbl-wrap" style="max-height:72vh;overflow:auto"><table class="t grille tableau" id="tab"><thead><tr><th></th>${mp.map((m) => `<th class="num">${C.nomMois(m.mois)}<br><span class="small muted">${m.an}</span></th>`).join("")}</tr></thead><tbody>
       ${l.map((x, i) => `<tr><th><a href="#" data-id="${x.a.id}">${esc(nomA(x.a))}</a></th>${mp.map((m, j) => { const vs = cel(x, m.mois);
-        return `<td class="num g c-saisie ${vs.length ? "g-ok" : ""}" tabindex="-1" data-i="${i}" data-j="${j}" title="${esc(bulle(vs))}">${vs.map((c) => esc(symbole(c.mode))).join(" ")}</td>`; }).join("")}</tr>`).join("")}</tbody>
+        return `<td class="num g c-saisie ${vs.some(aVerifier) ? "g-ver" : vs.length ? "g-ok" : ""}" tabindex="-1" data-i="${i}" data-j="${j}" title="${esc(bulle(vs))}">${vs.map((c) => esc(symbole(c.mode))).join(" ")}</td>`; }).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><th>Nombre</th>${mp.map((m) => `<td class="num">${l.filter((x) => cel(x, m.mois).length).length || ""}</td>`).join("")}</tr></tfoot></table></div>`;
     $$("a[data-id]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); fiche(a.dataset.id); }));
     const td = (i, j) => $(`#tab td[data-i="${i}"][data-j="${j}"]`);
@@ -265,17 +267,19 @@
     // Remplit (ou efface) une case
     async function poser(i, j, choix) {
       const x = l[i], m = mp[j], vs = cel(x, m.mois), el = td(i, j);
-      if (choix && vs.length === 1 && vs[0].mode === choix.mode) return;
+      // Même choix sur une case rouge « à vérifier » : la confirme (réenregistrée sans la mention, même montant et date)
+      const conf = !!choix && vs.length === 1 && vs[0].mode === choix.mode && aVerifier(vs[0]);
+      if (choix && vs.length === 1 && vs[0].mode === choix.mode && !conf) return;
       if (!choix && !vs.length) return;
       el.classList.add("c-enr");
       try {
-        for (const c of vs) await DB.annuler(c.id, choix ? "Modifié dans le tableau" : "Retiré dans le tableau");
+        for (const c of vs) await DB.annuler(c.id, conf ? "Vérifié dans le tableau" : choix ? "Modifié dans le tableau" : "Retiré dans le tableau");
         if (choix) {
           // Date : aujourd'hui pour le mois en cours, sinon le 15 du mois couvert (mois passé saisi après coup)
           const mm = String(m.mois).padStart(2, "0"), finM = `${m.an}-${mm}-${String(new Date(m.an, m.mois, 0).getDate()).padStart(2, "0")}`;
           const date = DB.auj() <= finM ? DB.auj() : `${m.an}-${mm}-15`;
-          const men = choix.k === "m" && x.e && x.e.frequence === "mensuel" && x.e.montant ? x.e.montant : null;
-          await DB.versement({ adherent_id: x.a.id, periode: PER, mois: m.mois, montant: men, croix: true, mode: choix.mode, date_paiement: date, recu_par: "", note: "Tableau" });
+          const men = conf ? vs[0].montant : choix.k === "m" && x.e && x.e.frequence === "mensuel" && x.e.montant ? x.e.montant : null;
+          await DB.versement({ adherent_id: x.a.id, periode: PER, mois: m.mois, montant: men, croix: true, mode: choix.mode, date_paiement: conf ? vs[0].date_paiement : date, recu_par: "", note: conf ? "Tableau (vérifié)" : "Tableau" });
         }
         garder(i, j); await recharger(); afficher("tableau");
       } catch (e) { el.classList.remove("c-enr"); feuille(`<h2 style="font-size:18px">Case non enregistrée</h2><p>${esc(e.message)}</p><div class="toolbar"><span class="grow"></span><button class="btn primary" data-fermer>OK</button></div>`); }
