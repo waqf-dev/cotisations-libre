@@ -64,6 +64,18 @@ await ok("l'admin crée deux responsables", async () => {
   resp2 = await un(db.query(`select id from auth.users where email = '0633445566@cotisations.invalid'`))
   return (await q1(resp.id, `select est_admin() a`)).a === false && (await q1(resp.id, `select est_responsable() a`)).a === true
 })
+await ok("compte par adresse e-mail (identifiant au choix)", async () => {
+  const m = (await q1(admin.id, `select creer_responsable(' Tresorier@Exemple.fr ', 'Trésorier', 'motdepasse4') m`)).m
+  const u = await un(db.query(`select id from auth.users where email = 'tresorier@exemple.fr'`))
+  const l = (await as(admin.id, `select tel from liste_responsables()`)).rows.map((r) => r.tel)
+  return m === 'ok' && (await q1(u.id, `select est_responsable() a`)).a === true && l.includes('tresorier@exemple.fr') && l.includes('0622334455')
+    && (await q1(admin.id, `select creer_responsable('tresorier@exemple.fr', 'X', 'motdepasse4') m`)).m.includes('déjà')
+    && (await q1(admin.id, `select creer_responsable('pas-un-mail@', 'X', 'motdepasse4') m`)).m.includes('invalide')
+})
+await ok("un utilisateur Supabase sans rôle n'est pas responsable", async () => {
+  await db.query(`insert into auth.users (id, email, raw_app_meta_data) values ('00000000-0000-0000-0000-0000000000aa', 'intrus@x.fr', '{}')`)
+  return (await q1('00000000-0000-0000-0000-0000000000aa', `select est_responsable() a`)).a === false
+})
 await refuse('un responsable ne modifie pas la structure', () => as(resp.id, `select modifier_structure('{"nom":"Pirate"}')`))
 await ok("l'admin règle la structure (période, lien, modes)", async () =>
   (await q1(admin.id, `select modifier_structure('{"nom":"Asso test","type_periode":"annee_civile","periode_courante":"2026","lien_paiement":"https://www.helloasso.com/x","modes":["Espèces","Virement permanent","HelloAsso"]}') m`)).m === 'ok'

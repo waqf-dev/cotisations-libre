@@ -375,11 +375,11 @@
   // ---------------------------------------------------------------- Responsables
   async function rResp() {
     const l = await DB.responsables();
-    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">Responsables</h2><p class="small muted" style="margin:0">Chaque responsable se connecte avec son numéro et son mot de passe ; les versements et relances portent son nom.</p></div>${MOI.admin ? '<button class="btn primary" id="re-n">＋ Responsable</button>' : ""}</div>
+    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">Responsables</h2><p class="small muted" style="margin:0">Chaque responsable se connecte avec son e-mail (ou son numéro) et son mot de passe ; les versements et relances portent son nom.</p></div>${MOI.admin ? '<button class="btn primary" id="re-n">＋ Responsable</button>' : ""}</div>
       <div class="tbl-wrap"><table class="t"><tbody>${l.map((r) => `<tr><td><b>${esc(r.nom)}</b> ${r.admin ? '<span class="badge b-ok">admin</span>' : ""}</td><td>${esc(r.tel)}</td><td class="small muted">${r.derniere_connexion ? "connecté le " + quand(r.derniere_connexion) : ""}</td>
         <td style="text-align:right">${MOI.admin || r.id === MOI.id ? `<button class="btn sm" data-mdp="${r.id}">Mot de passe</button>` : ""} ${MOI.admin && r.id !== MOI.id ? `<button class="btn sm danger" data-del="${r.id}">Supprimer</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`;
     const n = $("#re-n"); if (n) n.onclick = () => {
-      const f = feuille(`<h2 style="font-size:18px">Nouveau responsable</h2><label class="f">Nom</label><input type="text" id="rn-nom"><label class="f">Téléphone</label><input type="tel" id="rn-tel">
+      const f = feuille(`<h2 style="font-size:18px">Nouveau responsable</h2><label class="f">Nom</label><input type="text" id="rn-nom"><label class="f">E-mail ou téléphone (identifiant)</label><input type="text" id="rn-tel" inputmode="email" autocapitalize="off" spellcheck="false">
         <label class="f">Mot de passe provisoire (8 caractères min.)</label><input type="text" id="rn-mdp" autocomplete="off"><label class="check"><input type="checkbox" id="rn-adm"> Administrateur (réglages, comptes)</label>
         <div id="rn-m"></div><div class="toolbar"><button class="btn" data-fermer>Annuler</button><span class="grow"></span><button class="btn primary" id="rn-ok">Créer</button></div>`);
       $("#rn-ok", f.corps).onclick = async () => { try { await DB.creerResponsable($("#rn-tel").value, $("#rn-nom").value, $("#rn-mdp").value, $("#rn-adm").checked); f.fermer(); rResp(); } catch (e) { msg($("#rn-m"), e.message); } };

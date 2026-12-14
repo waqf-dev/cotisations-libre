@@ -57,6 +57,13 @@
   function vers(d, adherent_id, periode, mois, montant, mode, date_paiement, recu_par, note = "") {
     return { id: uid(), adherent_id, periode, mois, montant: Number(montant), mode, date_paiement, recu_par, note, recu_numero: ++d.r, saisi_par: "moi", saisi_le: maintenant(), annule: false, annule_le: null, annule_par: null, annule_motif: "" };
   }
+  // Identifiant de connexion : une adresse e-mail, ou un numéro (rangé en 06XXXXXXXX@cotisations.invalid)
+  const identifiant = (v) => {
+    v = String(v || "").trim();
+    if (v.includes("@")) { if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) throw new Error("Adresse e-mail invalide."); return v.toLowerCase(); }
+    const t = telNorm(v); if (!/^0\d{9}$/.test(t)) throw new Error("Indiquez une adresse e-mail ou un numéro de téléphone (10 chiffres).");
+    return t + "@cotisations.invalid";
+  };
   const telNorm = (t) => { let x = String(t || "").replace(/[^\d+]/g, ""); if (/^\+33\d{9}$/.test(x)) x = "0" + x.slice(3); if (/^33\d{9}$/.test(x)) x = "0" + x.slice(2); return x; };
   function verifAdh(p) {
     const a = { ...p, nom: String(p.nom || "").trim(), prenom: String(p.prenom || "").trim(), tel: telNorm(p.tel), email: String(p.email || "").trim().toLowerCase() };
@@ -76,11 +83,10 @@
       const { data } = await sb.auth.getSession(); return data.session;
     },
     async signIn(tel, mdp) {
-      const t = telNorm(tel);
-      if (!/^0\d{9}$/.test(t)) throw new Error("Numéro de téléphone invalide (10 chiffres).");
+      const email = identifiant(tel);
       if (!live) { sessionStorage.setItem("cotisations_demo_login", "1"); return; }
-      const { error } = await sb.auth.signInWithPassword({ email: t + "@cotisations.invalid", password: mdp });
-      if (error) throw new Error(/invalid/i.test(error.message) ? "Numéro ou mot de passe incorrect." : error.message);
+      const { error } = await sb.auth.signInWithPassword({ email, password: mdp });
+      if (error) throw new Error(/invalid/i.test(error.message) ? "Identifiant ou mot de passe incorrect." : error.message);
     },
     async signOut() { if (!live) { sessionStorage.removeItem("cotisations_demo_login"); return; } await sb.auth.signOut(); },
     async besoinPremierCompte() { return live ? !!(await rpc("besoin_premier_compte")) : false; },
@@ -111,8 +117,8 @@
     // ---- Comptes
     async responsables() { return live ? await rpc("liste_responsables") : charger().comptes; },
     async creerResponsable(tel, nom, mdp, admin) {
-      if (!live) { const d = charger(); const t = telNorm(tel); if (!/^0\d{9}$/.test(t)) throw new Error("Numéro invalide."); if ((mdp || "").length < 8) throw new Error("Mot de passe trop court (8 caractères minimum).");
-        if (d.comptes.some((c) => c.tel === t)) throw new Error("Ce numéro a déjà un compte."); d.comptes.push({ id: uid(), tel: t, nom, admin: !!admin, derniere_connexion: null }); sauver(d); return; }
+      if (!live) { const d = charger(); const t = identifiant(tel).replace("@cotisations.invalid", ""); if ((mdp || "").length < 8) throw new Error("Mot de passe trop court (8 caractères minimum).");
+        if (d.comptes.some((c) => c.tel === t)) throw new Error("Cet identifiant a déjà un compte."); d.comptes.push({ id: uid(), tel: t, nom, admin: !!admin, derniere_connexion: null }); sauver(d); return; }
       msgOk(await rpc("creer_responsable", { p_tel: tel, p_nom: nom, p_mdp: mdp, p_admin: !!admin }));
     },
     async mdpResponsable(id, mdp) { if (!live) { if ((mdp || "").length < 8) throw new Error("Mot de passe trop court (8 caractères minimum)."); return; } msgOk(await rpc("changer_mdp_responsable", { p_id: id, p_mdp: mdp })); },

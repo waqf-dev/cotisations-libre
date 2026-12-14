@@ -39,13 +39,13 @@
 <section id="login" class="wrap" hidden>
   <form class="card" id="login-form" style="max-width:380px;margin:40px auto">
     <h2 style="font-size:18px" id="login-titre">Connexion</h2>
-    <p class="muted small" id="login-aide" hidden>Première utilisation : créez le compte de l'administrateur (votre numéro de portable et un mot de passe d'au moins 8 caractères).</p>
+    <p class="muted small" id="login-aide" hidden>Première utilisation : créez le compte de l'administrateur (votre adresse e-mail ou votre numéro de portable, et un mot de passe d'au moins 8 caractères).</p>
     <div id="login-nom-zone" hidden>
       <label class="f" for="login-nom">Votre nom</label>
       <input type="text" id="login-nom" autocomplete="name">
     </div>
-    <label class="f" for="login-tel">Numéro de téléphone</label>
-    <input type="tel" id="login-tel" inputmode="tel" autocomplete="username" placeholder="06 12 34 56 78">
+    <label class="f" for="login-tel">E-mail ou numéro de téléphone</label>
+    <input type="text" id="login-tel" inputmode="email" autocomplete="username" autocapitalize="off" spellcheck="false" placeholder="nom@exemple.fr ou 06 12 34 56 78">
     <label class="f" for="login-pw">Mot de passe</label>
     <input type="password" id="login-pw" autocomplete="current-password">
     <div id="login-msg"></div>
