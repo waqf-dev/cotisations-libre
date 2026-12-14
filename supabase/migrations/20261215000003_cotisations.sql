@@ -103,6 +103,9 @@ drop policy if exists cot_lire on cotisations; drop policy if exists cot_creer o
 create policy cot_lire on cotisations for select to authenticated using (est_responsable());
 create policy cot_creer on cotisations for insert to authenticated
   with check (est_responsable() and annule = false and saisi_par = auth.uid());
+-- Droits explicites : l'accès réel reste filtré par les règles ci-dessus (RLS)
+grant select, insert, update, delete on adherents, engagements, relances to authenticated;
+grant select, insert on cotisations to authenticated;
 revoke update, delete on cotisations from anon, authenticated;
 
 drop policy if exists rel_lire on relances; drop policy if exists rel_creer on relances; drop policy if exists rel_suppr on relances;

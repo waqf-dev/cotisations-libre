@@ -24,6 +24,7 @@ insert into structure (id) values (1) on conflict do nothing;
 alter table structure enable row level security;
 drop policy if exists structure_lecture on structure;
 create policy structure_lecture on structure for select to anon, authenticated using (true);
+grant select on structure to anon, authenticated;
 revoke insert, update, delete on structure from anon, authenticated;
 
 create or replace function modifier_structure(p jsonb) returns text
