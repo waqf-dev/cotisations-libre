@@ -96,7 +96,7 @@
     const ecoul = C.moisEcoules(PER).map((x) => x.mois);
     const parMois = C.moisDe(PER).map((m) => ({ m, v: V.filter((c) => (c.mois || new Date(c.date_paiement + "T12:00:00").getMonth() + 1) === m.mois).reduce((s, c) => s + Number(c.montant), 0) }));
     const max = Math.max(1, ...parMois.map((x) => x.v));
-    main.innerHTML = `<div class="tuiles">
+    main.innerHTML = `${encadreManquants()}<div class="tuiles">
       <button class="tuile" data-f="tous"><div class="tu-l">Adhérents actifs</div><div class="tu-v">${actifs.length}</div><div class="tu-h">${ETATS.length - actifs.length} inactif(s)</div></button>
       <button class="tuile" data-f="ajour"><div class="tu-l">À jour</div><div class="tu-v" style="color:var(--vert)">${ok.length}</div><div class="tu-h">${actifs.length ? Math.round(ok.length / actifs.length * 100) : 0} % des actifs</div></button>
       <button class="tuile" data-f="relancer"><div class="tu-l">À relancer</div><div class="tu-v" style="color:var(--rouge)">${ret.length + att.length}</div><div class="tu-h">${ret.length} en retard · ${att.length} en attente</div></button>
@@ -110,12 +110,13 @@
         ${[...modes.entries()].sort((a, b) => b[1] - a[1]).map(([m, v]) => `<div class="toolbar" style="margin:6px 0"><span class="grow">${esc(m)}</span><b>${eur(v)}</b></div>`).join("") || '<p class="muted">Aucun versement.</p>'}
         <div class="toolbar"><button class="btn primary" id="go-pointage">Pointer les virements du mois</button><button class="btn" id="go-rel">Relancer (${ret.length + att.length})</button></div></div></div>`;
     $$("[data-f]").forEach((b) => (b.onclick = () => { FILTRE = b.dataset.f; afficher("adherents"); }));
+    brancherManquants();
     $("#go-pointage").onclick = () => afficher("pointage"); $("#go-rel").onclick = () => afficher("relances");
   }
 
   // ---------------------------------------------------------------- Adhérents
   function rAdherents() {
-    main.innerHTML = `<div class="toolbar"><input type="search" id="rech" placeholder="Rechercher un nom, un téléphone, une ville…" value="${esc(RECH)}" style="max-width:340px">
+    main.innerHTML = `${encadreManquants()}<div class="toolbar"><input type="search" id="rech" placeholder="Rechercher un nom, un téléphone, une ville…" value="${esc(RECH)}" style="max-width:340px">
       <div class="choix" id="filtres">${[["tous", "Tous"], ["ajour", "À jour"], ["relancer", "À relancer"], ["inactif", "Inactifs"]].map(([k, l]) => `<button data-f="${k}" class="${FILTRE === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <span class="grow"></span><button class="btn" id="imp">Importer (Excel)</button><button class="btn" id="exp">Exporter (Excel)</button><button class="btn primary ajout-haut" id="nouv">＋ Adhérent</button></div>
       <div class="tbl-wrap"><table class="t pile"><thead><tr><th>N°</th><th>Nom</th><th>Téléphone</th><th>Engagement</th><th class="num">Versé ${esc(PER)}</th><th>Dernier versement</th><th>État</th><th>Relance</th></tr></thead><tbody id="lst"></tbody></table></div>
@@ -125,16 +126,17 @@
       const l = ETATS.filter((x) => (FILTRE === "tous" ? x.etat !== "inactif" : FILTRE === "relancer" ? ["retard", "attente"].includes(x.etat) : x.etat === FILTRE)
         && (!q || `${nomA(x.a)} ${x.a.tel} ${x.a.ville} ${x.a.email}`.toLowerCase().includes(q)));
       $("#lst").innerHTML = l.map((x) => { const d = x.verses.slice().sort((a, b) => b.date_paiement.localeCompare(a.date_paiement))[0];
-        return `<tr class="clic" data-id="${x.a.id}"><td data-label="N°">${x.a.numero}</td><td data-label="Nom"><b>${esc(x.a.nom)}</b> ${esc(x.a.prenom)}</td><td data-label="Téléphone">${esc(x.a.tel)}</td>
+        return `<tr class="clic" data-id="${x.a.id}"><td data-label="N°">${x.a.numero}</td><td data-label="Nom"><b>${esc(x.a.nom)}</b> ${esc(x.a.prenom)} ${icoTel(x)}</td><td data-label="Téléphone">${esc(x.a.tel)}</td>
           <td data-label="Engagement" class="small">${esc(engTxt(x.e))}</td><td data-label="Versé" class="num">${x.total ? eur(x.total) : "—"}</td>
           <td data-label="Dernier" class="small">${d ? `${dateFr(d.date_paiement)} · ${esc(d.mode)}${d.recu_par ? " · " + esc(d.recu_par) : ""}` : "—"}</td><td data-label="État">${badge(x)}</td>
           <td data-label="Relance" class="small muted">${x.relance ? "le " + quand(x.relance.le) : ""}</td></tr>`; }).join("") || `<tr><td colspan="8" class="empty">Aucun adhérent.</td></tr>`;
       $("#nb").textContent = `${l.length} adhérent(s) affiché(s). Aucun montant n'est imposé : l'engagement sert seulement à repérer les mois manquants.`;
       $$("#lst tr[data-id]").forEach((tr) => (tr.onclick = () => fiche(tr.dataset.id)));
+      brancherTel($("#lst"));
     };
     $("#rech").oninput = (e) => { RECH = e.target.value; dessiner(); };
     $$("#filtres button").forEach((b) => (b.onclick = () => { FILTRE = b.dataset.f; $$("#filtres button").forEach((x) => x.classList.toggle("on", x === b)); dessiner(); }));
-    $("#nouv").onclick = () => formAdherent(null); $("#exp").onclick = exporter; $("#imp").onclick = importer;
+    $("#nouv").onclick = () => formAdherent(null); $("#exp").onclick = exporter; $("#imp").onclick = importer; brancherManquants();
     dessiner();
   }
 
@@ -252,16 +254,17 @@
     const cel = (x, m) => x.verses.filter((c) => c.mois === m);
     const bulle = (vs) => vs.map((c) => `${c.mode}${c.montant ? " " + eur(c.montant) : ""} · ${dateFr(c.date_paiement)}${c.recu_par ? " · " + c.recu_par : ""}${c.note && c.note !== "Tableau" ? " · " + c.note : ""}`).join("\n");
     const aVerifier = (c) => /à vérifier/i.test(c.note || "");
-    main.innerHTML = `<div class="toolbar"><p class="small muted grow" style="margin:0">Cliquez une case pour la remplir :
+    main.innerHTML = `${encadreManquants()}<div class="toolbar"><p class="small muted grow" style="margin:0">Cliquez une case pour la remplir :
         <b>✗</b> espèces (croix), <b>VM</b> virement mensuel, <b>V</b> virement, <b>C</b> chèque. Au clavier : flèches, puis X, M, V, C ou Suppr.
         Case <span class="g-ver" style="padding:0 4px">rouge</span> = à vérifier : rechoisissez le même code pour la confirmer.
         Enregistré aussitôt ; une case changée ou effacée reste dans l'historique de l'adhérent (versement annulé).</p>
         <button class="btn" id="t-exp">Exporter (Excel)</button></div>
       <div class="tbl-wrap" style="max-height:72vh;overflow:auto"><table class="t grille tableau" id="tab"><thead><tr><th></th>${mp.map((m) => `<th class="num">${C.nomMois(m.mois)}<br><span class="small muted">${m.an}</span></th>`).join("")}</tr></thead><tbody>
-      ${l.map((x, i) => `<tr><th><a href="#" data-id="${x.a.id}">${esc(nomA(x.a))}</a></th>${mp.map((m, j) => { const vs = cel(x, m.mois);
+      ${l.map((x, i) => `<tr><th><a href="#" data-id="${x.a.id}">${esc(nomA(x.a))}</a> ${icoTel(x)}</th>${mp.map((m, j) => { const vs = cel(x, m.mois);
         return `<td class="num g c-saisie ${vs.some(aVerifier) ? "g-ver" : vs.length ? "g-ok" : ""}" tabindex="-1" data-i="${i}" data-j="${j}" title="${esc(bulle(vs))}">${vs.map((c) => esc(symbole(c.mode))).join(" ")}</td>`; }).join("")}</tr>`).join("")}</tbody>
       <tfoot><tr><th>Nombre</th>${mp.map((m) => `<td class="num">${l.filter((x) => cel(x, m.mois).length).length || ""}</td>`).join("")}</tr></tfoot></table></div>`;
     $$("a[data-id]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); fiche(a.dataset.id); }));
+    brancherTel($("#tab")); brancherManquants();
     const td = (i, j) => $(`#tab td[data-i="${i}"][data-j="${j}"]`);
     const garder = (i, j) => sessionStorage.setItem("cotisations_case", JSON.stringify([i, j]));
     // Remplit (ou efface) une case
@@ -361,12 +364,88 @@
     $("#p-mois").onchange = dessiner; $("#p-mode").onchange = dessiner; dessiner();
   }
 
+  // ---------------------------------------------------------------- Téléphone à côté du prénom : rouge = à ajouter, vert = modifier ou relancer
+  const SVG_TEL = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2c.3-.3.7-.4 1-.2 1.1.4 2.3.6 3.6.6.6 0 1 .4 1 1V20c0 .6-.4 1-1 1A17 17 0 0 1 3 4c0-.6.4-1 1-1h3.5c.6 0 1 .4 1 1 0 1.3.2 2.5.6 3.6.1.3 0 .7-.2 1z"/></svg>';
+  const icoTel = (x) => `<button type="button" class="ico-tel ${x.a.tel ? "ok" : "ko"}" data-tel="${x.a.id}" title="${x.a.tel ? esc(x.a.tel) + " : modifier ou relancer" : "Pas de téléphone : l'ajouter"}">${SVG_TEL}</button>`;
+  function brancherTel(zone) {
+    $$("[data-tel]", zone).forEach((b) => (b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); menuTel(b.dataset.tel); }));
+  }
+  function menuTel(id) {
+    const x = ETATS.find((y) => y.a.id === id); if (!x) return;
+    if (!x.a.tel) return saisirTel(x);
+    const r = aRelancer(x);
+    const f = feuille(`<h2 style="font-size:18px">${esc(nomA(x.a))}</h2>
+      <p style="font-size:18px;margin:4px 0 12px"><a href="tel:${esc(x.a.tel)}">${esc(x.a.tel.replace(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, "$1 $2 $3 $4 $5"))}</a></p>
+      ${r.ok ? "" : `<div class="msg err">Relance impossible : ${esc(r.raison)}</div>`}
+      <div class="toolbar"><button class="btn" id="mt-mod">Modifier le numéro</button><span class="grow"></span><button class="btn" data-fermer>Fermer</button>
+      <button class="btn primary" id="mt-rel" ${r.ok ? "" : "disabled"}>Envoyer une relance</button></div>`);
+    $("#mt-mod", f.corps).onclick = () => { f.fermer(); saisirTel(x); };
+    $("#mt-rel", f.corps).onclick = () => { f.fermer(); relancer([x]); };
+  }
+  function saisirTel(x) {
+    const f = feuille(`<h2 style="font-size:18px">${x.a.tel ? "Modifier le téléphone" : "Ajouter le téléphone"} de ${esc(nomA(x.a))}</h2>
+      <label class="f">Téléphone</label><input type="tel" id="st-tel" value="${esc(x.a.tel)}" placeholder="06 12 34 56 78" inputmode="tel">
+      <div id="st-m"></div><div class="toolbar"><button class="btn" data-fermer>Annuler</button><span class="grow"></span><button class="btn primary" id="st-ok">Enregistrer</button></div>`);
+    const ok = async () => {
+      try { await DB.enregistrerAdherent({ ...x.a, tel: $("#st-tel").value }, x.a.id); f.fermer(); await recharger(); afficher(TAB); }
+      catch (e) { msg($("#st-m"), e.message); }
+    };
+    $("#st-ok", f.corps).onclick = ok; $("#st-tel").onkeydown = (e) => { if (e.key === "Enter") ok(); }; $("#st-tel").focus();
+  }
+
+  // ---------------------------------------------------------------- Encadré « Infos manquantes » (comme l'appli madrassa)
+  const manques = (x) => [!x.a.tel && "Téléphone", !x.a.prenom && "Prénom",
+    !x.e ? `Engagement ${PER}` : x.e.frequence !== "libre" && !x.e.montant && "Montant"].filter(Boolean);
+  const aCompleter = () => ETATS.filter((x) => x.etat !== "inactif" && manques(x).length);
+  function encadreManquants() {
+    const l = aCompleter(); if (!l.length) return "";
+    const types = [...new Set(l.flatMap(manques))].join(", ").toLowerCase();
+    return `<button type="button" class="encadre-manque" id="go-manque"><span aria-hidden="true">⚠️</span>
+      <span class="grow"><b>Infos manquantes</b><span class="small"> · ${l.length} adhérent(s) : ${esc(types)}</span></span><span aria-hidden="true">›</span></button>`;
+  }
+  function brancherManquants() { const b = $("#go-manque"); if (b) b.onclick = listeManquants; }
+  function listeManquants() {
+    const l = aCompleter();
+    const f = feuille(`<h2 style="font-size:18px">⚠️ Infos manquantes · ${l.length}</h2>
+      <p class="small muted">Cliquez un nom pour compléter sa fiche. Un téléphone s'ajoute aussi d'un clic sur l'icône rouge.</p>
+      <div style="max-height:60vh;overflow:auto">${l.map((x) => `<div class="toolbar" style="margin:4px 0;padding:8px;border:1px solid var(--bord);border-radius:10px">
+        <a href="#" class="grow" data-comp="${x.a.id}"><b>${esc(nomA(x.a))}</b></a> ${manques(x).map((m) => `<span class="badge b-manque">${esc(m)}</span>`).join(" ")} ${icoTel(x)}</div>`).join("")}</div>
+      <div class="fiche-pied"><span class="grow"></span><button class="btn" data-fermer>Fermer</button></div>`);
+    $$("[data-comp]", f.corps).forEach((a) => (a.onclick = (e) => { e.preventDefault(); f.fermer(); formAdherent(ETATS.find((y) => y.a.id === a.dataset.comp).a); }));
+    $$("[data-tel]", f.corps).forEach((b) => (b.onclick = (e) => { e.preventDefault(); f.fermer(); menuTel(b.dataset.tel); }));
+  }
+
   // ---------------------------------------------------------------- Relances (une par une, depuis ce téléphone ou cet ordinateur)
   const CANAUX = { whatsapp: "WhatsApp", sms: "SMS", email: "E-mail", appel: "Appel", courrier: "Courrier", en_personne: "En personne" };
+  // Règle (comme l'appli madrassa) : pas de relance si tout est payé, ni pour le mois en cours (pas encore écoulé).
+  // Ex. en décembre : seul décembre manque → pas de relance ; novembre et décembre manquent → relance pour novembre.
+  const MOIS_LONG = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  function aRelancer(x) {
+    const n = new Date(), cle = n.getFullYear() * 12 + n.getMonth() + 1;
+    const ecoul = C.moisEcoules(PER).filter((m) => m.an * 12 + m.mois < cle);
+    if (x.e && x.e.frequence === "mensuel" && x.e.montant) {
+      if (!x.manquants.length) return { ok: false, raison: "Paiement complet : rien à relancer." };
+      const mois = ecoul.filter((m) => x.manquants.includes(m.mois));
+      if (!mois.length) { const m = C.moisDe(PER).find((y) => y.mois === x.manquants[0]);
+        return { ok: false, raison: `Seul ${MOIS_LONG[x.manquants[0] - 1]} ${m ? m.an : ""} manque : le mois n'est pas encore écoulé, pas de relance pour l'instant.` }; }
+      return { ok: true, mois };
+    }
+    if (x.etat === "ajour") return { ok: false, raison: "Paiement complet : rien à relancer." };
+    if (x.etat === "inactif") return { ok: false, raison: "Adhérent inactif : pas de relance." };
+    return { ok: true, mois: [] };
+  }
+  const listeMois = (mois) => { if (!mois.length) return `la période ${PER}`;
+    const t = mois.map((m) => MOIS_LONG[m.mois - 1]), an = mois[mois.length - 1].an;
+    return (t.length > 1 ? t.slice(0, -1).join(", ") + " et " + t[t.length - 1] : t[0]) + " " + an; };
+  // Ancien modèle par défaut (sans les mois) → remplacé par un message qui cite les mois manquants
+  const ANCIEN_MODELE = "Assalamou alaykoum {prenom}. La cotisation {periode} de {structure} est ouverte : chacun donne selon ses moyens. {lien}Merci pour votre soutien.";
+  const MODELE_DEFAUT = "Assalamou alaykoum {prenom}. Sauf erreur de notre part, la cotisation de {retard} n'est pas encore arrivée. {lien}Barak Allahou fikoum pour votre soutien. {structure}";
+  const modele = () => (!STR.modele_relance || STR.modele_relance === ANCIEN_MODELE ? MODELE_DEFAUT : STR.modele_relance);
   function texteRelance(x) {
     const lien = STR.lien_paiement ? `Pour régler en ligne : ${STR.lien_paiement} . ` : "";
-    const ret = x.manquants.length ? `${x.manquants.length} mois (${x.manquants.map(C.nomMois).join(", ")})` : "";
-    return STR.modele_relance.replace(/\{(\w+)\}/g, (m, k) => ({ prenom: x.a.prenom || x.a.nom, nom: x.a.nom, periode: PER, structure: STR.nom, lien, retard: ret, reste: x.du ? eur(x.du).replace(/ | /g, " ") : "", iban: STR.iban, signature: STR.signature })[k] ?? m).replace(/\s+/g, " ").trim();
+    const r = aRelancer(x), ret = listeMois(r.mois || []);
+    const reste = r.mois && r.mois.length && x.e?.montant ? eur(r.mois.length * Number(x.e.montant)) : x.du ? eur(x.du) : "";
+    return modele().replace(/\{(\w+)\}/g, (m, k) => ({ prenom: x.a.prenom || x.a.nom, nom: x.a.nom, periode: PER, structure: STR.nom, lien, retard: ret, reste: reste.replace(/ | /g, " "), iban: STR.iban, signature: STR.signature })[k] ?? m).replace(/\s+/g, " ").trim();
   }
   function lienCanal(canal, x, t) {
     const tel = x.a.tel.replace(/^0/, "33").replace(/^\+/, "");
@@ -375,38 +454,44 @@
     if (canal === "email") return x.a.email ? `mailto:${x.a.email}?subject=${encodeURIComponent(STR.nom + " — cotisation " + PER)}&body=${encodeURIComponent(t)}` : null;
     return null;
   }
-  function relancer(liste) {
+  function relancer(tous) {
+    const liste = tous.filter((x) => aRelancer(x).ok);
+    if (!liste.length) return alerte(tous.length === 1 ? `Relance impossible pour ${nomA(tous[0].a)} : ${aRelancer(tous[0]).raison}` : "Personne à relancer pour l'instant.");
+    const textes = liste.map((x) => texteRelance(x));
     let canal = localStorage.getItem("cotisations_canal") || "whatsapp", faits = new Set();
     const f = feuille(`<h2 style="font-size:18px">Relancer ${liste.length > 1 ? liste.length + " adhérents" : esc(nomA(liste[0].a))}</h2>
       <div class="choix" id="r-canal">${Object.entries(CANAUX).map(([k, l]) => `<button data-c="${k}" class="${k === canal ? "on" : ""}">${l}</button>`).join("")}</div>
-      <p class="small muted" style="margin-top:8px">Le message s'ouvre dans WhatsApp, les SMS ou la messagerie de cet appareil : rien n'est envoyé sans vous. La relance est notée quand vous cliquez « Ouvrir ». Pour un appel ou un courrier, cliquez « Noter ».</p>
+      <p class="small muted" style="margin-top:8px">Le message s'ouvre dans WhatsApp, les SMS ou la messagerie de cet appareil : rien n'est envoyé sans vous. La relance est notée quand vous cliquez « Ouvrir ». Pour un appel ou un courrier, cliquez « Noter ». Le message est déjà écrit : modifiez-le si besoin avant de l'ouvrir.${tous.length > liste.length ? ` <b>${tous.length - liste.length} écarté(s)</b> (payé, ou seul le mois en cours manque).` : ""}</p>
       <div id="r-l" style="max-height:52vh;overflow:auto"></div>
       <div class="fiche-pied"><span class="small muted" id="r-n"></span><span class="grow"></span><button class="btn primary" id="r-suiv">Relance suivante</button><button class="btn" data-fermer>Terminer</button></div>`, true);
     const dess = () => {
-      $("#r-l").innerHTML = liste.map((x, i) => { const t = texteRelance(x), href = lienCanal(canal, x, t), lien = ["whatsapp", "sms", "email"].includes(canal);
+      $("#r-l").innerHTML = liste.map((x, i) => { const t = textes[i], href = lienCanal(canal, x, t), lien = ["whatsapp", "sms", "email"].includes(canal);
         return `<div class="card" style="margin-top:8px;${faits.has(i) ? "background:var(--vert-c)" : ""}"><div class="toolbar" style="margin:0"><b class="grow">${esc(nomA(x.a))} ${badge(x)}</b>
           <span class="small muted">${esc(x.a.tel)}${x.relance ? " · relancé le " + quand(x.relance.le) : ""}</span>
-          ${lien ? (href ? `<a class="btn sm primary" href="${esc(href)}" target="_blank" rel="noopener" data-i="${i}">${faits.has(i) ? "Rouvrir" : "Ouvrir"}</a>` : `<span class="badge b-gris">pas de ${canal === "email" ? "e-mail" : "téléphone"}</span>`)
+          ${lien ? (href ? `<button class="btn sm primary" data-o="${i}">${faits.has(i) ? "Rouvrir" : "Ouvrir"} ${CANAUX[canal]}</button>` : `<span class="badge b-gris">pas de ${canal === "email" ? "e-mail" : "téléphone"}</span>`)
             : `<button class="btn sm primary" data-i="${i}">${faits.has(i) ? "Noté ✓" : "Noter"}</button>`}</div>
-          <p class="small" style="margin:6px 0 0;white-space:pre-wrap">${esc(t)}</p></div>`; }).join("");
+          <textarea class="r-txt" data-t="${i}" rows="3" maxlength="1000" style="margin-top:6px;font-size:14px">${esc(t)}</textarea></div>`; }).join("");
       $("#r-n").textContent = `${faits.size} / ${liste.length} faite(s)`;
       $$("[data-i]", $("#r-l")).forEach((b) => b.addEventListener("click", () => noter(+b.dataset.i)));
+      $$("[data-t]", $("#r-l")).forEach((z) => (z.oninput = () => { textes[+z.dataset.t] = z.value; }));
+      $$("[data-o]", $("#r-l")).forEach((b) => (b.onclick = () => ouvrir(+b.dataset.o)));
     };
+    function ouvrir(i) { const href = lienCanal(canal, liste[i], textes[i]); if (href) window.open(href, "_blank", "noopener"); noter(i); }
     async function noter(i) {
       if (faits.has(i)) return;
-      faits.add(i); dess();
+      faits.add(i); const z = $$("[data-t]", $("#r-l")).map((e) => e.value); z.forEach((v, k) => (textes[k] = v)); dess();
       try { await DB.relance(liste[i].a.id, PER, canal, MOI.nom); } catch (e) { faits.delete(i); dess(); alerte(e.message); }
     }
     $$("#r-canal button", f.corps).forEach((b) => (b.onclick = () => { canal = b.dataset.c; localStorage.setItem("cotisations_canal", canal); $$("#r-canal button").forEach((x) => x.classList.toggle("on", x === b)); dess(); }));
     $("#r-suiv", f.corps).onclick = () => { const i = liste.findIndex((x, k) => !faits.has(k) && (!["whatsapp", "sms", "email"].includes(canal) || lienCanal(canal, x, ""))); if (i < 0) return;
-      const t = texteRelance(liste[i]), href = lienCanal(canal, liste[i], t); if (href) window.open(href, "_blank", "noopener"); noter(i); };
+      ouvrir(i); };
     $$("[data-fermer]", f.corps).forEach((b) => b.addEventListener("click", async () => { if (faits.size) { await recharger(); afficher(TAB); } }));
     dess();
   }
   function rRelances() {
-    const l = ETATS.filter((x) => ["retard", "attente"].includes(x.etat)).sort((a, b) => b.du - a.du || b.manquants.length - a.manquants.length);
+    const l = ETATS.filter((x) => ["retard", "attente"].includes(x.etat) && aRelancer(x).ok).sort((a, b) => b.du - a.du || b.manquants.length - a.manquants.length);
     const recentes = D.relances.slice(0, 30);
-    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">À relancer (${l.length})</h2><p class="small muted" style="margin:0">Engagement mensuel : mois écoulés sans versement · annuel : montant non atteint · libre : rien versé sur ${esc(PER)}.</p></div>
+    main.innerHTML = `<div class="toolbar"><div class="grow"><h2 style="font-size:18px">À relancer (${l.length})</h2><p class="small muted" style="margin:0">Le mois en cours n'est jamais relancé. Engagement mensuel : mois écoulés sans versement · annuel : montant non atteint · libre : rien versé sur ${esc(PER)}.</p></div>
       <button class="btn primary" id="rl-go" ${l.length ? "" : "disabled"}>Relancer les ${l.length} un par un</button><button class="btn" id="rl-mod">Modèle du message</button></div>
       <div class="tbl-wrap"><table class="t pile"><thead><tr><th>Nom</th><th>Téléphone</th><th>Situation</th><th class="num">Reste attendu</th><th>Dernière relance</th></tr></thead><tbody>
       ${l.map((x) => `<tr class="clic" data-id="${x.a.id}"><td data-label="Nom"><b>${esc(nomA(x.a))}</b></td><td data-label="Téléphone">${esc(x.a.tel)}</td><td data-label="Situation">${badge(x)} <span class="small muted">${x.manquants.map(C.nomMois).join(", ")}</span></td>
@@ -484,8 +569,8 @@
       <div><label class="f">Modes de paiement (séparés par des virgules)</label><input type="text" id="s-modes" value="${esc(s.modes.join(", "))}"></div>
       <div><label class="f">Lien de paiement en ligne (HelloAsso…)</label><input type="text" id="s-lien" value="${esc(s.lien_paiement)}" placeholder="https://www.helloasso.com/associations/…"></div>
       <div><label class="f">IBAN (pour les virements)</label><input type="text" id="s-iban" value="${esc(s.iban)}"></div></div>
-      <label class="f">Message de relance</label><textarea id="s-mod" rows="4" maxlength="1000">${esc(s.modele_relance)}</textarea>
-      <p class="small muted">Variables : {prenom} {nom} {periode} {structure} {lien} (phrase avec le lien de paiement s'il est réglé) {retard} (mois manquants) {reste} {iban} {signature}</p>
+      <label class="f">Message de relance</label><textarea id="s-mod" rows="4" maxlength="1000">${esc(modele())}</textarea>
+      <p class="small muted">Variables : {prenom} {nom} {periode} {structure} {lien} (phrase avec le lien de paiement s'il est réglé) {retard} (mois manquants écoulés, ex. « octobre et novembre 2026 ») {reste} {iban} {signature}</p>
       <label class="f">Signature (reçus et messages)</label><input type="text" id="s-sig" value="${esc(s.signature)}" maxlength="120" placeholder="ex. Le trésorier">
       <div id="s-m"></div><div class="toolbar"><span class="grow"></span><button class="btn primary" id="s-ok">Enregistrer</button></div></div>
       ${DB.live ? "" : '<div class="toolbar"><button class="btn danger" id="s-reset">Réinitialiser la démo</button></div>'}`;

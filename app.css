@@ -241,3 +241,12 @@ table.tableau td.c-enr { opacity: .4; }
 .c-menu button b { display: inline-block; width: 30px; }
 .c-menu button.danger { color: #b42318; }
 table.tableau tbody th { text-transform: none; letter-spacing: normal; font-size: 14px; color: inherit; }
+
+/* Téléphone à côté du prénom : vert = numéro connu, rouge = à ajouter */
+.ico-tel { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; border: 0; padding: 0; margin-left: 4px; vertical-align: middle; cursor: pointer; }
+.ico-tel.ok { background: var(--vert-c); color: #15803d; }
+.ico-tel.ko { background: var(--rouge-c); color: var(--rouge); }
+.ico-tel:hover { outline: 2px solid currentColor; }
+/* Encadré « Infos manquantes » */
+.encadre-manque { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; border: 1px solid #f5d9b0; background: var(--or-c); color: var(--texte); font: inherit; cursor: pointer; }
+.encadre-manque:hover { border-color: var(--or); }
