@@ -55,7 +55,7 @@
     return d;
   }
   function vers(d, adherent_id, periode, mois, montant, mode, date_paiement, recu_par, note = "") {
-    return { id: uid(), adherent_id, periode, mois, montant: Number(montant), mode, date_paiement, recu_par, note, recu_numero: ++d.r, saisi_par: "moi", saisi_le: maintenant(), annule: false, annule_le: null, annule_par: null, annule_motif: "" };
+    return { id: uid(), adherent_id, periode, mois, montant: montant === null ? null : Number(montant), mode, date_paiement, recu_par, note, recu_numero: ++d.r, saisi_par: "moi", saisi_le: maintenant(), annule: false, annule_le: null, annule_par: null, annule_motif: "" };
   }
   // Identifiant de connexion : une adresse e-mail, ou un numéro (rangé en 06XXXXXXXX@cotisations.invalid)
   const identifiant = (v) => {
@@ -181,8 +181,10 @@
 
     // ---- Versements
     async versement(p) {
-      const montant = Number(String(p.montant).replace(",", "."));
-      if (!(montant > 0)) throw new Error("Montant invalide.");
+      // Croix du tableau de saisie : montant vide permis (versé, montant non noté)
+      const vide = p.croix && (p.montant === null || p.montant === undefined || p.montant === "");
+      const montant = vide ? null : Number(String(p.montant).replace(",", "."));
+      if (!vide && !(montant > 0)) throw new Error("Montant invalide.");
       if (!p.mode) throw new Error("Indiquez le mode de paiement.");
       if (p.date_paiement > auj()) throw new Error("Date dans le futur.");
       const v = { adherent_id: p.adherent_id, periode: p.periode, mois: p.mois ? Number(p.mois) : null, montant, mode: p.mode, date_paiement: p.date_paiement || auj(), recu_par: p.recu_par || "", note: p.note || "" };

@@ -6,7 +6,8 @@ Outil web libre et gratuit pour les associations et mosquées : **suivi des adh�
 - **Engagements facultatifs** : mensuel (ex. 35 € par mois par virement permanent), annuel, ou libre. **Aucun montant imposé.**
 - **Versements** : montant, mode, date, **reçu par qui**, mois couvert ; jamais modifiés ni effacés (annulation motivée, trace gardée) ; reçu simple imprimable.
 - **Pointage mensuel des virements** : le relevé de banque sous les yeux, tout est coché, on décoche les manquants, on enregistre.
-- **Grille mensuelle** : une ligne par adhérent, une colonne par mois, comme un tableau Excel.
+- **Tableau de saisie** : noms en colonne A, mois en ligne 1 ; un clic par case : croix (espèces), VM (virement mensuel), V (virement), C (chèque).
+- **Grille mensuelle** : une ligne par adhérent, une colonne par mois, avec les montants.
 - **Relances** une par une (WhatsApp, SMS, e-mail, appel, courrier) avec un message réglable et le **lien HelloAsso** ; historique daté.
 - **Marque blanche** : nom, couleur, période (année civile ou scolaire), modes de paiement ; bouton **Idée / bug** vers les auteurs.
 - **Vos données restent chez vous** : votre propre base Supabase (région Europe), votre propre site Cloudflare Pages.

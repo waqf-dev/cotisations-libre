@@ -226,3 +226,17 @@ table.grille a { color: inherit; font-weight: 600; text-decoration: none; }
 .recu-h { border-bottom: 2px solid #111; padding-bottom: 6mm; margin-bottom: 8mm; }
 .recu h2 { font-size: 16pt; margin-bottom: 6mm; }
 .recu-n { margin-top: 14mm; font-size: 9pt; color: #555; border-top: 1px solid #ccc; padding-top: 3mm; }
+
+/* Tableau de saisie */
+table.tableau tbody th, table.tableau tfoot th { position: sticky; left: 0; background: var(--fond, #fff); z-index: 1; text-align: left; white-space: nowrap; font-weight: 600; }
+table.tableau thead th:first-child { position: sticky; left: 0; z-index: 2; }
+table.tableau td.c-saisie { cursor: pointer; text-align: center; min-width: 46px; user-select: none; }
+table.tableau td.c-saisie:hover { outline: 2px solid var(--c, #0f766e); outline-offset: -2px; }
+table.tableau td.c-saisie:focus { outline: 3px solid var(--c, #0f766e); outline-offset: -3px; }
+table.tableau td.c-enr { opacity: .4; }
+.c-menu { position: fixed; z-index: 60; background: #fff; border: 1px solid #ccd; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 6px; display: grid; min-width: 200px; }
+.c-menu button { text-align: left; border: 0; background: none; padding: 8px 10px; border-radius: 6px; font: inherit; cursor: pointer; }
+.c-menu button:hover { background: #eef5f3; }
+.c-menu button b { display: inline-block; width: 30px; }
+.c-menu button.danger { color: #b42318; }
+table.tableau tbody th { text-transform: none; letter-spacing: normal; font-size: 14px; color: inherit; }

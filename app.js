@@ -84,7 +84,7 @@
   $$("#tabs button").forEach((b) => (b.onclick = () => afficher(b.dataset.tab)));
   function afficher(t) {
     TAB = t; $$("#tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
-    ({ accueil: rAccueil, adherents: rAdherents, grille: rGrille, pointage: rPointage, relances: rRelances, resp: rResp, structure: rStructure })[t]();
+    ({ accueil: rAccueil, tableau: rTableau, adherents: rAdherents, grille: rGrille, pointage: rPointage, relances: rRelances, resp: rResp, structure: rStructure })[t]();
   }
 
   // ---------------------------------------------------------------- Accueil
@@ -227,10 +227,86 @@
     z.innerHTML = `<div class="recu"><div class="recu-h"><b>${esc(STR.nom)}</b>${STR.ville ? "<br>" + esc(STR.ville) : ""}${STR.contact ? "<br>" + esc(STR.contact) : ""}</div>
       <h2>Reçu de cotisation n° ${c.recu_numero}</h2>
       <p>Reçu de <b>${esc(nomA(a))}</b>${a.adresse ? ", " + esc(a.adresse) + " " + esc(a.code_postal) + " " + esc(a.ville) : ""}</p>
-      <p>la somme de <b>${eur(c.montant)}</b> au titre de la cotisation <b>${esc(c.periode)}</b>${c.mois ? " (" + C.nomMois(c.mois) + ")" : ""}, réglée le ${dateFr(c.date_paiement)} par ${esc(c.mode).toLowerCase()}.</p>
+      <p>${c.montant ? `la somme de <b>${eur(c.montant)}</b>` : "un versement"} au titre de la cotisation <b>${esc(c.periode)}</b>${c.mois ? " (" + C.nomMois(c.mois) + ")" : ""}, réglée le ${dateFr(c.date_paiement)} par ${esc(c.mode).toLowerCase()}.</p>
       <p>Reçu par : ${esc(c.recu_par || "—")}</p><p style="margin-top:28px">Fait le ${dateFr(DB.auj())}${STR.signature ? "<br>" + esc(STR.signature) : ""}</p>
       <p class="recu-n">Reçu simple : il ne vaut pas reçu fiscal (Cerfa).</p></div>`;
     document.body.classList.add("printing"); window.print(); setTimeout(() => document.body.classList.remove("printing"), 500);
+  }
+
+  // ---------------------------------------------------------------- Tableau de saisie (comme une feuille Excel)
+  // Une ligne par adhérent (colonne A), une colonne par mois (ligne 1). Dans chaque case : ✗ = espèces (une croix, sans montant),
+  // VM = virement mensuel (permanent : montant de l'engagement s'il est connu), V = virement, C = chèque.
+  // Clic sur une case (ou flèches + touches X, M, V, C, Suppr) : enregistré aussitôt. Changer ou effacer une case annule
+  // le versement précédent avec un motif (rien n'est effacé de l'historique).
+  const CASES = [
+    { k: "x", s: "✗", mode: "Espèces", t: "Croix (espèces)" },
+    { k: "m", s: "VM", mode: "Virement permanent", t: "Virement mensuel" },
+    { k: "v", s: "V", mode: "Virement", t: "Virement" },
+    { k: "c", s: "C", mode: "Chèque", t: "Chèque" },
+  ];
+  const AUTRES = { "Carte": "CB", "HelloAsso": "HA" };
+  const symbole = (mode) => (CASES.find((x) => x.mode === mode) || { s: AUTRES[mode] || String(mode || "?").slice(0, 2) }).s;
+  function rTableau() {
+    const mp = C.moisDe(PER);
+    const l = ETATS.filter((x) => x.etat !== "inactif" || x.verses.length);
+    const cel = (x, m) => x.verses.filter((c) => c.mois === m);
+    const bulle = (vs) => vs.map((c) => `${c.mode}${c.montant ? " " + eur(c.montant) : ""} · ${dateFr(c.date_paiement)}${c.recu_par ? " · " + c.recu_par : ""}`).join("\n");
+    main.innerHTML = `<div class="toolbar"><p class="small muted grow" style="margin:0">Cliquez une case pour la remplir :
+        <b>✗</b> espèces (croix), <b>VM</b> virement mensuel, <b>V</b> virement, <b>C</b> chèque. Au clavier : flèches, puis X, M, V, C ou Suppr.
+        Enregistré aussitôt ; une case changée ou effacée reste dans l'historique de l'adhérent (versement annulé).</p>
+        <button class="btn" id="t-exp">Exporter (Excel)</button></div>
+      <div class="tbl-wrap" style="max-height:72vh;overflow:auto"><table class="t grille tableau" id="tab"><thead><tr><th></th>${mp.map((m) => `<th class="num">${C.nomMois(m.mois)}<br><span class="small muted">${m.an}</span></th>`).join("")}</tr></thead><tbody>
+      ${l.map((x, i) => `<tr><th><a href="#" data-id="${x.a.id}">${esc(nomA(x.a))}</a></th>${mp.map((m, j) => { const vs = cel(x, m.mois);
+        return `<td class="num g c-saisie ${vs.length ? "g-ok" : ""}" tabindex="-1" data-i="${i}" data-j="${j}" title="${esc(bulle(vs))}">${vs.map((c) => esc(symbole(c.mode))).join(" ")}</td>`; }).join("")}</tr>`).join("")}</tbody>
+      <tfoot><tr><th>Nombre</th>${mp.map((m) => `<td class="num">${l.filter((x) => cel(x, m.mois).length).length || ""}</td>`).join("")}</tr></tfoot></table></div>`;
+    $$("a[data-id]").forEach((a) => (a.onclick = (e) => { e.preventDefault(); fiche(a.dataset.id); }));
+    const td = (i, j) => $(`#tab td[data-i="${i}"][data-j="${j}"]`);
+    const garder = (i, j) => sessionStorage.setItem("cotisations_case", JSON.stringify([i, j]));
+    // Remplit (ou efface) une case
+    async function poser(i, j, choix) {
+      const x = l[i], m = mp[j], vs = cel(x, m.mois), el = td(i, j);
+      if (choix && vs.length === 1 && vs[0].mode === choix.mode) return;
+      if (!choix && !vs.length) return;
+      el.classList.add("c-enr");
+      try {
+        for (const c of vs) await DB.annuler(c.id, choix ? "Modifié dans le tableau" : "Retiré dans le tableau");
+        if (choix) {
+          // Date : aujourd'hui pour le mois en cours, sinon le 15 du mois couvert (mois passé saisi après coup)
+          const mm = String(m.mois).padStart(2, "0"), finM = `${m.an}-${mm}-${String(new Date(m.an, m.mois, 0).getDate()).padStart(2, "0")}`;
+          const date = DB.auj() <= finM ? DB.auj() : `${m.an}-${mm}-15`;
+          const men = choix.k === "m" && x.e && x.e.frequence === "mensuel" && x.e.montant ? x.e.montant : null;
+          await DB.versement({ adherent_id: x.a.id, periode: PER, mois: m.mois, montant: men, croix: true, mode: choix.mode, date_paiement: date, recu_par: "", note: "Tableau" });
+        }
+        garder(i, j); await recharger(); afficher("tableau");
+      } catch (e) { el.classList.remove("c-enr"); feuille(`<h2 style="font-size:18px">Case non enregistrée</h2><p>${esc(e.message)}</p><div class="toolbar"><span class="grow"></span><button class="btn primary" data-fermer>OK</button></div>`); }
+    }
+    function menu(el) {
+      $("#c-menu")?.remove();
+      const i = +el.dataset.i, j = +el.dataset.j, r = el.getBoundingClientRect(), d = document.createElement("div");
+      d.id = "c-menu"; d.className = "c-menu";
+      d.innerHTML = `<div class="small muted" style="padding:2px 6px 6px">${esc(nomA(l[i].a))} · ${C.nomMois(mp[j].mois)} ${mp[j].an}</div>
+        ${CASES.map((c) => `<button data-k="${c.k}"><b>${c.s}</b> ${c.t}</button>`).join("")}<button data-k="del" class="danger">Effacer la case</button>`;
+      document.body.append(d);
+      d.style.left = Math.min(r.left, innerWidth - d.offsetWidth - 8) + "px"; d.style.top = (r.bottom + d.offsetHeight > innerHeight ? r.top - d.offsetHeight : r.bottom) + "px";
+      $$("button", d).forEach((b) => (b.onclick = () => { d.remove(); poser(i, j, CASES.find((c) => c.k === b.dataset.k) || null); }));
+      setTimeout(() => document.addEventListener("mousedown", function f(e) { if (!d.contains(e.target)) { d.remove(); document.removeEventListener("mousedown", f); } }), 0);
+    }
+    $$("#tab td.c-saisie").forEach((el) => {
+      el.onclick = () => { el.focus(); menu(el); };
+      el.onkeydown = (e) => {
+        const i = +el.dataset.i, j = +el.dataset.j, dep = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
+        if (dep) { e.preventDefault(); $("#c-menu")?.remove(); const n = td(i + dep[0], j + dep[1]); if (n) { n.focus(); garder(i + dep[0], j + dep[1]); } return; }
+        const c = CASES.find((x) => x.k === e.key.toLowerCase());
+        if (c) { e.preventDefault(); $("#c-menu")?.remove(); poser(i, j, c); }
+        else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); $("#c-menu")?.remove(); poser(i, j, null); }
+        else if (e.key === "Enter") { e.preventDefault(); menu(el); }
+      };
+    });
+    try { const [i, j] = JSON.parse(sessionStorage.getItem("cotisations_case") || "null") || []; const el = i !== undefined && td(i, j); if (el) { el.focus({ preventScroll: false }); } } catch (e) { /* aucune case */ }
+    $("#t-exp").onclick = () => {
+      const lignes = l.map((x) => ({ "": nomA(x.a), ...Object.fromEntries(mp.map((m) => [C.nomMois(m.mois) + " " + m.an, cel(x, m.mois).map((c) => symbole(c.mode)).join(" ")])) }));
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(lignes), "Tableau " + PER); XLSX.writeFile(wb, `Cotisations_tableau_${PER}.xlsx`);
+    };
   }
 
   // ---------------------------------------------------------------- Grille mensuelle

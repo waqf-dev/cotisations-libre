@@ -124,6 +124,10 @@ await ok('pointer deux fois le même mois ne crée pas de doublon', async () =>
   (await q1(resp.id, `select pointer_mois('2026', 1, '2026-01-10', array[$1::uuid], '') n`, [a1.id])).n === 0)
 await refuse('le public ne pointe pas', () => as(null, `select pointer_mois('2026', 2, null, array[$1::uuid], '')`, [a1.id]))
 
+console.log('\nTableau de saisie (croix sans montant)')
+await ok('une croix (versement sans montant) est acceptée', async () => !!(await q1(resp.id, `insert into cotisations (adherent_id, periode, mois, montant, mode) values ($1, '2026', 3, null, 'Espèces') returning id`, [a1.id])))
+await refuse('un montant nul reste refusé', () => as(resp.id, `insert into cotisations (adherent_id, periode, mois, montant, mode) values ($1, '2026', 4, 0, 'Espèces')`, [a1.id]))
+
 console.log('\nRelances')
 await ok('une relance est notée', async () => !!(await q1(resp.id, `insert into relances (adherent_id, periode, canal, par_nom) values ($1, '2026', 'whatsapp', 'Resp') returning id`, [a2.id])))
 await refuse('relance au nom d\'un autre refusée', () => as(resp.id, `insert into relances (adherent_id, periode, canal, par) values ($1, '2026', 'sms', $2)`, [a2.id, resp2.id]))
