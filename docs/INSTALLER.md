@@ -62,7 +62,7 @@ C'est ce qui permet les mises à jour automatiques.
 
 1. Créez un compte sur [supabase.com](https://supabase.com) (bouton *Start your project*, « Continue with GitHub » est le plus simple).
 2. **New project** :
-   - Name : `reservations` ; **Database Password** : cliquez *Generate a password* et **copiez-le** dans un endroit sûr ;
+   - Name : `cotisations` ; **Database Password** : cliquez *Generate a password* et **copiez-le** dans un endroit sûr ;
    - Region : **Europe (Paris ou Frankfurt)** — obligatoire pour des données personnelles ;
    - *Create new project*, puis patientez 2 minutes.
 3. Notez trois informations (**Project Settings**) :
@@ -102,7 +102,7 @@ Dans **votre copie** du dépôt sur GitHub :
 1. Créez un compte sur [dash.cloudflare.com](https://dash.cloudflare.com) avec l'e-mail de la structure.
 2. **Workers & Pages → Create → Pages → Connect to Git** → autorisez GitHub → choisissez votre `cotisations-libre` → *Begin setup*.
 3. Réglages de construction :
-   - Project name : le nom de votre site, par ex. `reservations-masstructure` (adresse : `reservations-masstructure.pages.dev`) ;
+   - Project name : le nom de votre site, par ex. `cotisations-masstructure` (adresse : `cotisations-masstructure.pages.dev`) ;
    - Production branch : `main` ; Framework preset : **None** ;
    - **Build command** : `node outils/config.mjs` ; **Build output directory** : `/` ;
    - **Environment variables** (*Add variable*) :
