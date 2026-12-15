@@ -247,6 +247,13 @@ table.tableau tbody th { text-transform: none; letter-spacing: normal; font-size
 .ico-tel.ok { background: var(--vert-c); color: #15803d; }
 .ico-tel.ko { background: var(--rouge-c); color: var(--rouge); }
 .ico-tel:hover { outline: 2px solid currentColor; }
-/* Encadré « Infos manquantes » */
-.encadre-manque { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; margin: 0 0 12px; padding: 10px 14px; border-radius: 14px; border: 1px solid #f5d9b0; background: var(--or-c); color: var(--texte); font: inherit; cursor: pointer; }
-.encadre-manque:hover { border-color: var(--or); }
+/* Alertes : rouge = liste et paiements, jaune = infos manquantes non bloquantes */
+.alertes { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.encadre-alerte { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 10px 14px; border-radius: 14px; font: inherit; color: var(--texte); cursor: pointer; }
+.encadre-alerte.rouge { background: var(--rouge-c); border: 1px solid #f3b4b4; }
+.encadre-alerte.rouge b { color: var(--rouge); }
+.encadre-alerte.jaune { background: var(--or-c); border: 1px solid #f5d9b0; }
+.encadre-alerte:hover { border-color: currentColor; }
+.ligne-alerte { margin: 4px 0; padding: 8px; border-radius: 10px; flex-wrap: wrap; }
+.ligne-alerte.rouge { border: 1px solid #f3b4b4; }
+.ligne-alerte.jaune { border: 1px solid var(--bord); }

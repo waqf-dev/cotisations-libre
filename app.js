@@ -393,26 +393,65 @@
     $("#st-ok", f.corps).onclick = ok; $("#st-tel").onkeydown = (e) => { if (e.key === "Enter") ok(); }; $("#st-tel").focus();
   }
 
-  // ---------------------------------------------------------------- Encadré « Infos manquantes » (comme l'appli madrassa)
-  const manques = (x) => [!x.a.tel && "Téléphone", !x.a.prenom && "Prénom",
-    !x.e ? `Engagement ${PER}` : x.e.frequence !== "libre" && !x.e.montant && "Montant"].filter(Boolean);
-  const aCompleter = () => ETATS.filter((x) => x.etat !== "inactif" && manques(x).length);
-  function encadreManquants() {
-    const l = aCompleter(); if (!l.length) return "";
-    const types = [...new Set(l.flatMap(manques))].join(", ").toLowerCase();
-    return `<button type="button" class="encadre-manque" id="go-manque"><span aria-hidden="true">⚠️</span>
-      <span class="grow"><b>Infos manquantes</b><span class="small"> · ${l.length} adhérent(s) : ${esc(types)}</span></span><span aria-hidden="true">›</span></button>`;
+  // ---------------------------------------------------------------- Alertes hiérarchisées (comme l'appli madrassa)
+  // Rouge = touche la liste ou les paiements (doublon possible, versements à vérifier, engagement sans montant) ;
+  // jaune = infos manquantes non bloquantes (téléphone, prénom).
+  const normNom = (a) => nomA(a).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+  const pasDoublon = (a, b) => /Pas un doublon/i.test(a.note || "") && (a.note || "").includes(nomA(b)) || /Pas un doublon/i.test(b.note || "") && (b.note || "").includes(nomA(a));
+  function doublons() {
+    const act = ETATS.filter((x) => x.etat !== "inactif"), paires = [];
+    for (let i = 0; i < act.length; i++) for (let j = i + 1; j < act.length; j++) {
+      const p = act[i].a, q = act[j].a;
+      const raison = p.tel && p.tel === q.tel ? "même téléphone" : normNom(p) === normNom(q) ? "même nom" : "";
+      if (raison && !pasDoublon(p, q)) paires.push({ p, q, raison });
+    }
+    return paires;
   }
-  function brancherManquants() { const b = $("#go-manque"); if (b) b.onclick = listeManquants; }
-  function listeManquants() {
-    const l = aCompleter();
-    const f = feuille(`<h2 style="font-size:18px">⚠️ Infos manquantes · ${l.length}</h2>
-      <p class="small muted">Cliquez un nom pour compléter sa fiche. Un téléphone s'ajoute aussi d'un clic sur l'icône rouge.</p>
-      <div style="max-height:60vh;overflow:auto">${l.map((x) => `<div class="toolbar" style="margin:4px 0;padding:8px;border:1px solid var(--bord);border-radius:10px">
-        <a href="#" class="grow" data-comp="${x.a.id}"><b>${esc(nomA(x.a))}</b></a> ${manques(x).map((m) => `<span class="badge b-manque">${esc(m)}</span>`).join(" ")} ${icoTel(x)}</div>`).join("")}</div>
-      <div class="fiche-pied"><span class="grow"></span><button class="btn" data-fermer>Fermer</button></div>`);
-    $$("[data-comp]", f.corps).forEach((a) => (a.onclick = (e) => { e.preventDefault(); f.fermer(); formAdherent(ETATS.find((y) => y.a.id === a.dataset.comp).a); }));
+  const aVerif = (x) => x.verses.filter((c) => /à vérifier/i.test(c.note || "")).length;
+  function alertes(x, D2) {
+    const rouge = [], jaune = [];
+    for (const d of D2.filter((d) => d.p.id === x.a.id || d.q.id === x.a.id)) rouge.push(`Doublon possible : ${d.raison} que ${nomA(d.p.id === x.a.id ? d.q : d.p)}`);
+    const v = aVerif(x); if (v) rouge.push(`${v} versement(s) à vérifier`);
+    if (!x.e) rouge.push(`Sans engagement ${PER}`); else if (x.e.frequence !== "libre" && !x.e.montant) rouge.push("Montant de l'engagement manquant");
+    if (!x.a.tel) jaune.push("Téléphone"); if (!x.a.prenom) jaune.push("Prénom");
+    return { rouge, jaune };
+  }
+  function lesAlertes() {
+    const D2 = doublons(), l = ETATS.filter((x) => x.etat !== "inactif").map((x) => ({ x, ...alertes(x, D2) }));
+    return { D2, rouge: l.filter((y) => y.rouge.length), jaune: l.filter((y) => y.jaune.length) };
+  }
+  const resumeTypes = (l, k) => { const c = new Map(); for (const y of l) for (const t of y[k]) { const n = t.startsWith("Doublon") ? "doublon possible" : /à vérifier/.test(t) ? "versements à vérifier" : t.toLowerCase(); c.set(n, (c.get(n) || 0) + 1); }
+    return [...c].map(([n, v]) => `${n} (${v})`).join(", "); };
+  function encadreManquants() {
+    const A = lesAlertes(); if (!A.rouge.length && !A.jaune.length) return "";
+    return `<div class="alertes">${A.rouge.length ? `<button type="button" class="encadre-alerte rouge" data-niv="rouge"><span aria-hidden="true">⛔</span>
+      <span class="grow"><b>À régler</b><span class="small"> · ${A.rouge.length} adhérent(s) : ${esc(resumeTypes(A.rouge, "rouge"))}</span></span><span aria-hidden="true">›</span></button>` : ""}
+      ${A.jaune.length ? `<button type="button" class="encadre-alerte jaune" data-niv="jaune"><span aria-hidden="true">⚠️</span>
+      <span class="grow"><b>Infos manquantes</b><span class="small"> · ${A.jaune.length} adhérent(s) : ${esc(resumeTypes(A.jaune, "jaune"))}</span></span><span aria-hidden="true">›</span></button>` : ""}</div>`;
+  }
+  function brancherManquants() { $$("[data-niv]").forEach((b) => (b.onclick = () => listeAlertes(b.dataset.niv))); }
+  function listeAlertes(niv) {
+    const A = lesAlertes(), l = A[niv], rouge = niv === "rouge";
+    const f = feuille(`<h2 style="font-size:18px">${rouge ? "⛔ À régler" : "⚠️ Infos manquantes"} · ${l.length}</h2>
+      <p class="small muted">${rouge ? "Ce qui touche la liste des adhérents ou les paiements. Pour un doublon possible : vérifiez, puis désactivez l'une des fiches ou cliquez « Pas un doublon »."
+        : "Non bloquant : à compléter quand vous pouvez. Un téléphone s'ajoute d'un clic sur l'icône rouge."}</p>
+      ${rouge && A.D2.length ? `<h3 style="font-size:15px">Doublons possibles</h3>${A.D2.map((d, k) => `<div class="toolbar ligne-alerte rouge">
+        <span class="grow"><a href="#" data-comp="${d.p.id}"><b>${esc(nomA(d.p))}</b></a> et <a href="#" data-comp="${d.q.id}"><b>${esc(nomA(d.q))}</b></a> <span class="small muted">· ${esc(d.raison)}${d.raison === "même téléphone" ? " (" + esc(d.p.tel) + ")" : ""}</span></span>
+        <button class="btn sm" data-pasdbl="${k}">Pas un doublon</button></div>`).join("")}<h3 style="font-size:15px;margin-top:12px">Par adhérent</h3>` : ""}
+      <div style="max-height:55vh;overflow:auto">${l.map((y) => `<div class="toolbar ligne-alerte ${niv}">
+        <a href="#" class="grow" data-comp="${y.x.a.id}"><b>${esc(nomA(y.x.a))}</b></a> ${y[niv].map((m) => `<span class="badge ${rouge ? "b-rouge" : "b-manque"}">${esc(m)}</span>`).join(" ")} ${icoTel(y.x)}</div>`).join("")}</div>
+      <div class="fiche-pied">${rouge ? '<button class="btn" id="al-tab">Voir le tableau</button>' : ""}<span class="grow"></span><button class="btn" data-fermer>Fermer</button></div>`, true);
+    $$("[data-comp]", f.corps).forEach((a) => (a.onclick = (e) => { e.preventDefault(); f.fermer(); fiche(a.dataset.comp); }));
     $$("[data-tel]", f.corps).forEach((b) => (b.onclick = (e) => { e.preventDefault(); f.fermer(); menuTel(b.dataset.tel); }));
+    const t = $("#al-tab", f.corps); if (t) t.onclick = () => { f.fermer(); afficher("tableau"); };
+    $$("[data-pasdbl]", f.corps).forEach((b) => (b.onclick = async () => {
+      const d = A.D2[+b.dataset.pasdbl];
+      if (!(await demander(`${nomA(d.p)} et ${nomA(d.q)} sont deux personnes différentes ? L'alerte disparaîtra (mention ajoutée dans la note des deux fiches).`, "Pas un doublon", false))) return;
+      try {
+        for (const [x, y] of [[d.p, d.q], [d.q, d.p]]) await DB.enregistrerAdherent({ ...x, note: [x.note, `Pas un doublon : ${nomA(y)} (${d.raison})`].filter(Boolean).join(" · ").slice(0, 1000) }, x.id);
+        await recharger(); afficher(TAB); listeAlertes("rouge");
+      } catch (e) { alerte(e.message); }
+    }));
   }
 
   // ---------------------------------------------------------------- Relances (une par une, depuis ce téléphone ou cet ordinateur)
